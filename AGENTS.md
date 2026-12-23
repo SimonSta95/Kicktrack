@@ -50,4 +50,4 @@ The repository contains older Rust formatting that is not yet globally normalize
 
 ## Change discipline
 
-The working tree may contain user changes. Inspect the diff before editing and do not revert unrelated work. Keep generated output (`dist/`, `target/`, release archives, local databases, logs, and secrets) out of version control. Update this guide and the README when commands, architecture, persistence, or authentication behavior changes.
+The working tree may contain user changes. Inspect the diff before editing and do not revert unrelated work. Keep generated output (`dist/`, `target/`, release archives, local databases, logs, and secrets) out of version control. Update this guide and the README when commands, architecture, persistence, or authentication behavior changes. Record user-visible changes in `CHANGELOG.md`. README screenshots in `docs/images/screenshots/` must show invented players and demo data only, without Kickbase fonts, logos or player photos.
