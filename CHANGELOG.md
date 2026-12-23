@@ -18,6 +18,7 @@ Alle wichtigen Änderungen an KickTrack, die neueste Version zuerst.
 - Live-Seite zeigt Saisonrang, Gesamtpunkte und die Spieltagspunkte der eigenen gewerteten Elf.
 - Transfers im Spielerdetail erscheinen als „von → zu“.
 - README mit Vorschaubildern und neuer technischer Übersicht; Changelog in eigener Datei.
+- Pakete aktualisiert und dadurch bekannte Sicherheitslücken geschlossen, unter anderem in `rustls`, `serde_json`, SQLite, Vite und React Router.
 - App- und Portable-Version auf 0.8.34 angehoben.
 
 ## 0.8.33
