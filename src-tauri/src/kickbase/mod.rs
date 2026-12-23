@@ -2,12 +2,10 @@ pub mod account;
 pub mod client;
 pub mod dto;
 pub mod error;
-
+pub mod json;
+pub mod league;
+pub mod market;
+pub mod player;
+pub mod player_fields;
 pub mod squad;
 pub mod validation;
-
-pub mod league;
-
-pub mod player;
-
-pub mod market;

@@ -1,0 +1,29 @@
+.watch-button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--kb-grey);
+}
+.watch-button:hover { border-color: var(--border-strong); color: var(--kb-white); }
+.watch-button.is-watched { color: var(--warning); }
+.watch-button.is-error { color: var(--danger); }
+.watch-button:disabled { cursor: progress; opacity: 0.6; }
+.watch-button.has-label {
+  width: auto;
+  height: 34px;
+  padding: 0 12px;
+  border-color: rgba(222, 228, 236, 0.11);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  font: 700 12px var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

@@ -2,6 +2,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::error::CommandError;
+use super::json::*;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,84 +77,29 @@ pub fn parse_leagues(value: &Value) -> Result<Vec<LeagueSummary>, CommandError> 
     Ok(leagues)
 }
 
-pub fn parse_league_context(
-    league_id: String,
-    me: &Value,
-    budget: &Value,
-) -> LeagueAccountContext {
+pub fn parse_league_context(league_id: String, me: &Value, budget: &Value) -> LeagueAccountContext {
     LeagueAccountContext {
         league_id,
         league_name: string_value(me, &["lnm", "name", "n"])
             .unwrap_or_else(|| "Kickbase Liga".to_string()),
-        budget: budget_integer_value(
+        budget: nested_integer_value(
             budget,
-            &["b", "budget", "bdg", "amount", "balance", "cash", "availableBudget"],
+            &[
+                "b",
+                "budget",
+                "bdg",
+                "amount",
+                "balance",
+                "cash",
+                "availableBudget",
+            ],
         )
-        .or_else(|| budget_integer_value(me, &["b", "budget", "balance", "cash"])),
-        budget_after_active_bids: budget_integer_value(
+        .or_else(|| nested_integer_value(me, &["b", "budget", "balance", "cash"])),
+        budget_after_active_bids: nested_integer_value(
             budget,
             &["pbaa", "budgetAfterActiveAuctions", "budgetAfterActiveBids"],
         ),
         squad_size: integer_value(me, &["mgc", "squadSize"]),
         squad_limit: integer_value(me, &["mgm", "squadLimit"]),
-    }
-}
-
-fn string_value(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::String(text) if !text.trim().is_empty() => Some(text.to_string()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-    })
-}
-
-fn integer_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(number_as_i64)
-    })
-}
-
-fn number_as_i64(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
-            .or_else(|| number.as_f64().map(|value| value.round() as i64)),
-        Value::String(text) => text
-            .parse::<i64>()
-            .ok()
-            .or_else(|| text.parse::<f64>().ok().map(|value| value.round() as i64)),
-        _ => None,
-    }
-}
-
-
-fn budget_integer_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    // This helper is only used on the dedicated /me/budget response (or the
-    // /me fallback), so it is safe to walk nested wrappers and look for the
-    // exact compact/long-form budget keys. This covers responses wrapped in
-    // arrays/objects without guessing unrelated field names.
-    recursive_integer_value(value, keys, 0)
-}
-
-fn recursive_integer_value(value: &Value, keys: &[&str], depth: usize) -> Option<i64> {
-    if depth > 8 {
-        return None;
-    }
-
-    if let Some(found) = integer_value(value, keys) {
-        return Some(found);
-    }
-
-    match value {
-        Value::Object(map) => map
-            .values()
-            .find_map(|nested| recursive_integer_value(nested, keys, depth + 1)),
-        Value::Array(items) => items
-            .iter()
-            .find_map(|nested| recursive_integer_value(nested, keys, depth + 1)),
-        _ => None,
     }
 }

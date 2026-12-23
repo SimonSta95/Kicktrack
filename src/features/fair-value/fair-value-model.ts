@@ -1,6 +1,8 @@
 import type {
+  FairValueCurve,
   FairValueCurvePoint,
   FairValueDatasetPlayer,
+  FairValueEstimate,
   FairValueModel,
   FairValueRating,
 } from "./types.ts";
@@ -9,12 +11,6 @@ const REGULAR_SHARE = 2 / 3;
 const MIN_GAMES = 3;
 const MIN_FAIR_PLAYERS = 30;
 export const FAIR_VALUE_BAND = 0.25;
-
-type Curve = {
-  offsets: Map<number, number>;
-  low: number;
-  shape: number[];
-};
 
 export function buildFairValueModel(
   source: FairValueDatasetPlayer[],
@@ -66,6 +62,7 @@ export function buildFairValueModel(
   }
 
   return {
+    curve,
     players: players.sort((a, b) => a.gap - b.gap),
     curves,
     minGames,
@@ -75,11 +72,25 @@ export function buildFairValueModel(
   };
 }
 
-function estimateGames(player: FairValueDatasetPlayer) {
+/** Rates any player against the model, including those excluded from the fit. */
+export function estimateFairValue(
+  model: FairValueModel | null,
+  player: { position: number | null; marketValue: number | null; averagePoints: number | null; totalPoints: number | null },
+): FairValueEstimate | null {
+  const { position, marketValue, averagePoints } = player;
+  if (!model || position == null || !marketValue || marketValue <= 0 || !averagePoints || averagePoints <= 0) return null;
+  const fairValue = curveValue(model.curve, position, averagePoints);
+  if (!fairValue) return null;
+  const gap = marketValue / fairValue - 1;
+  const games = estimateGames({ averagePoints, totalPoints: player.totalPoints ?? 0 });
+  return { fairValue, gap, rating: rateGap(gap, model.band), reliable: games >= model.minGames };
+}
+
+function estimateGames(player: Pick<FairValueDatasetPlayer, "averagePoints" | "totalPoints">) {
   return player.averagePoints > 0 ? Math.max(0, Math.round(player.totalPoints / player.averagePoints)) : 0;
 }
 
-function fitCurve(players: FairValueDatasetPlayer[]): Curve | null {
+function fitCurve(players: FairValueDatasetPlayer[]): FairValueCurve | null {
   const positions = [...new Set(players.map((player) => player.position))].sort((a, b) => a - b);
   const rows = players.map((player) => [
     ...positions.map((position) => Number(player.position === position)),
@@ -99,7 +110,7 @@ function fitCurve(players: FairValueDatasetPlayer[]): Curve | null {
   return { offsets: new Map(positions.map((position, index) => [position, solution[index]])), low, shape };
 }
 
-function curveValue(curve: Curve, position: number, averagePoints: number) {
+function curveValue(curve: FairValueCurve, position: number, averagePoints: number) {
   const offset = curve.offsets.get(position);
   if (offset == null) return null;
   const index = Math.min(Math.max(Math.round(averagePoints) - curve.low, 0), curve.shape.length - 1);

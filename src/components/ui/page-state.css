@@ -1,0 +1,17 @@
+.page-state {
+  min-height: 320px;
+  padding: 30px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+.page-state > span { color: var(--kb-live-red); }
+.page-state.is-error > span { color: var(--danger); }
+.page-state strong { color: var(--foreground); font-size: 15px; }
+.page-state p { max-width: 420px; margin: 0; font-size: 13px; line-height: 1.5; }
+.page-state button { margin-top: 6px; }
+.page-state__spinner { animation: page-state-spin 1s linear infinite; }
+@keyframes page-state-spin { to { transform: rotate(360deg); } }

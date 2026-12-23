@@ -2,6 +2,7 @@ use crate::{
     db::KickTrackDatabase,
     kickbase::{
         error::CommandError,
+        json::{integer_value, list_items, string_value},
         player::{
             parse_breakdown, parse_market_value_history, parse_performance, parse_player_detail,
             PerformanceBreakdown, PerformanceEntry, PlayerDetail,
@@ -140,26 +141,20 @@ pub async fn player_detail(
 }
 
 fn parse_player_transfers(payload: &Value) -> Vec<PlayerTransfer> {
-    let items = payload
-        .get("it")
-        .and_then(Value::as_array)
-        .or_else(|| payload.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let mut transfers = items
-        .into_iter()
+    let mut transfers = list_items(payload)
+        .iter()
         .filter_map(|item| {
-            let date = json_string(item.get("dt"))?;
-            let price = json_i64(item.get("trp"))?;
+            let date = string_value(item, &["dt"])?;
+            let price = integer_value(item, &["trp"])?;
             if date.trim().is_empty() || price <= 0 {
                 return None;
             }
             Some(PlayerTransfer {
-                manager_id: json_string(item.get("u")),
-                manager_name: json_string(item.get("unm")),
+                manager_id: string_value(item, &["u"]),
+                manager_name: string_value(item, &["unm"]),
                 date,
                 price,
-                transfer_type: json_i64(item.get("t")),
+                transfer_type: integer_value(item, &["t"]),
             })
         })
         .collect::<Vec<_>>();
@@ -167,29 +162,6 @@ fn parse_player_transfers(payload: &Value) -> Vec<PlayerTransfer> {
     transfers
         .dedup_by(|a, b| a.manager_id == b.manager_id && a.date == b.date && a.price == b.price);
     transfers
-}
-
-fn json_string(value: Option<&Value>) -> Option<String> {
-    match value? {
-        Value::String(value) => Some(value.clone()),
-        Value::Number(value) => Some(value.to_string()),
-        _ => None,
-    }
-}
-
-fn json_i64(value: Option<&Value>) -> Option<i64> {
-    match value? {
-        Value::Number(value) => value
-            .as_i64()
-            .or_else(|| value.as_f64().map(|number| number.round() as i64)),
-        Value::String(value) => value.parse::<i64>().ok().or_else(|| {
-            value
-                .parse::<f64>()
-                .ok()
-                .map(|number| number.round() as i64)
-        }),
-        _ => None,
-    }
 }
 
 fn merge_market_value_history(
@@ -321,14 +293,15 @@ pub async fn market_value_histories(
         }
         if !remote.is_empty() {
             let mut db = KickTrackDatabase::open_default()?;
-            for (player_id, points) in remote {
-                let rows = points
-                    .into_iter()
-                    .map(|point| (point.date, point.value))
-                    .collect::<Vec<_>>();
-                db.save_remote_market_value_history(&player_id, &rows)?;
-                _refresh_succeeded += 1;
-            }
+            let histories = remote
+                .into_iter()
+                .map(|(player_id, points)| {
+                    let rows = points.into_iter().map(|point| (point.date, point.value));
+                    (player_id, rows.collect())
+                })
+                .collect::<Vec<(String, Vec<(String, i64)>)>>();
+            db.save_remote_market_value_histories(&histories)?;
+            _refresh_succeeded = histories.len();
         }
     }
 

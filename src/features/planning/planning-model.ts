@@ -1,3 +1,5 @@
+import { DEFAULT_SQUAD_LIMIT } from "../../lib/kickbase-rules.ts";
+import { isUnavailableStatus } from "../../lib/player-status.ts";
 import type { MarketEntry } from "@/features/market/types";
 import type { PlayerPerformanceEntry } from "@/features/player-detail/types";
 import type { NextFixture, PlayerPosition, SquadPlayer } from "@/features/squad/types";
@@ -36,10 +38,14 @@ export type PlanningPlayer = {
   source: "squad" | "market";
 };
 
+/** "unknown": the club or the fixture list is missing. */
+export type Venue = "home" | "away" | "none" | "unknown";
+
 export type ExpectedPlayer = PlanningPlayer & {
   expectedPoints: number;
   availabilityFactor: number;
   fixtureFactor: number;
+  venue: Venue;
   recentAverage: number | null;
 };
 
@@ -55,6 +61,7 @@ export type TransferSimulation = {
   lineup: ExpectedPlayer[];
 };
 
+const VENUE_FACTOR: Record<Venue, number> = { home: 1.04, away: 0.98, none: 0.95, unknown: 0.95 };
 const LINEUP_POSITIONS: PlayerPosition[] = ["GOALKEEPER", "DEFENDER", "MIDFIELDER", "FORWARD"];
 
 export function squadPlanningPlayer(player: SquadPlayer): PlanningPlayer {
@@ -91,27 +98,24 @@ export function projectPlayer(
   const seasonAverage = Math.max(player.averagePoints ?? recentAverage ?? 0, 0);
   const performance = recentAverage == null ? seasonAverage : seasonAverage * 0.65 + recentAverage * 0.35;
   const availabilityFactor = availability(player);
-  const fixtureFactor = fixtureWeight(player.teamId, fixtures);
+  const venue = venueOf(player.teamId, fixtures);
+  const fixtureFactor = VENUE_FACTOR[venue];
   return {
     ...player,
     expectedPoints: round(performance * availabilityFactor * fixtureFactor),
     availabilityFactor,
     fixtureFactor,
+    venue,
     recentAverage: recentAverage == null ? null : round(recentAverage),
   };
 }
 
-export function optimizeLineup(players: ExpectedPlayer[], formation: Formation): ExpectedPlayer[] | null {
-  const lineup: ExpectedPlayer[] = [];
-  for (const position of LINEUP_POSITIONS) {
-    const required = formation[position];
-    const candidates = players
-      .filter((player) => player.position === position)
-      .sort((a, b) => b.expectedPoints - a.expectedPoints || a.name.localeCompare(b.name, "de"));
-    if (candidates.length < required) return null;
-    lineup.push(...candidates.slice(0, required));
-  }
-  return lineup;
+/** Best available lineup. Positions stay incomplete if the squad is short there. */
+export function bestLineup(players: ExpectedPlayer[], formation: Formation): ExpectedPlayer[] {
+  return LINEUP_POSITIONS.flatMap((position) => players
+    .filter((player) => player.position === position)
+    .sort((a, b) => b.expectedPoints - a.expectedPoints || a.name.localeCompare(b.name, "de"))
+    .slice(0, formation[position]));
 }
 
 export function simulateTransfer(
@@ -120,11 +124,11 @@ export function simulateTransfer(
   price: number,
   budget: number,
   formation: Formation,
-  squadLimit = 18,
+  squadLimit = DEFAULT_SQUAD_LIMIT,
 ): TransferSimulation | null {
   if (!Number.isFinite(price) || price <= 0 || purchase.position === "UNKNOWN") return null;
-  const baseline = optimizeLineup(squad, formation);
-  if (!baseline) return null;
+  const baseline = bestLineup(squad, formation);
+  const baselinePoints = lineupPoints(baseline);
   const minimumSales = Math.max(0, squad.length + 1 - squadLimit);
   let best: TransferSimulation | null = null;
 
@@ -135,9 +139,9 @@ export function simulateTransfer(
       if (remainingBudget < 0) continue;
       const sold = new Set(sales.map((player) => player.id));
       const remaining = squad.filter((player) => !sold.has(player.id)).concat(purchase);
-      const lineup = optimizeLineup(remaining, formation);
-      if (!lineup) continue;
-      const baselinePoints = lineupPoints(baseline);
+      const lineup = bestLineup(remaining, formation);
+      // A transfer must never leave more gaps than there are today.
+      if (lineup.length < baseline.length) continue;
       const projectedPoints = lineupPoints(lineup);
       const candidate: TransferSimulation = {
         purchase,
@@ -164,16 +168,16 @@ export function lineupPoints(players: ExpectedPlayer[]) {
 
 function availability(player: PlanningPlayer) {
   const text = player.statusText?.toLocaleLowerCase("de-DE") ?? "";
-  if (/gesperrt|verletzt|nicht im kader|fällt aus/.test(text)) return 0.15;
+  if (isUnavailableStatus(player.status, player.statusList) || /gesperrt|verletzt|nicht im kader|fällt aus/.test(text)) return 0.15;
   if ((player.status ?? 0) > 0 || player.statusList.length > 0) return 0.65;
   return 1;
 }
 
-function fixtureWeight(teamId: string | null, fixtures: NextFixture[]) {
-  if (!teamId) return 0.95;
+function venueOf(teamId: string | null, fixtures: NextFixture[]): Venue {
+  if (!teamId || !fixtures.length) return "unknown";
   const fixture = fixtures.find((entry) => entry.homeTeamId === teamId || entry.awayTeamId === teamId);
-  if (!fixture) return 0.95;
-  return fixture.homeTeamId === teamId ? 1.04 : 0.98;
+  if (!fixture) return "none";
+  return fixture.homeTeamId === teamId ? "home" : "away";
 }
 
 function combinations<T>(items: T[], count: number): T[][] {

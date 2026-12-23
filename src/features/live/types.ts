@@ -4,7 +4,8 @@ export type LiveLineupPlayer = {
   playerId: string;
   name: string;
   position: number | null;
-  points: number;
+  /** Null until the club page lists points for this player. */
+  points: number | null;
   teamId: string | null;
   status: number | null;
 };

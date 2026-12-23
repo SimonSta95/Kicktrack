@@ -42,4 +42,11 @@ export type NextFixture = {
 export type NextMatchdayResponse = {
   dayNumber: number | null;
   fixtures: NextFixture[];
+  /** First kickoff of every matchday of the season. */
+  matchdayStarts: MatchdayStart[];
+};
+
+export type MatchdayStart = {
+  dayNumber: number;
+  kickoff: string;
 };

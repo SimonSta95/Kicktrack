@@ -6,7 +6,7 @@ use crate::{
     kickbase::{
         account::parse_league_context,
         error::CommandError,
-        league::{merge_manager_dashboard, parse_league_managers},
+        league::{mark_own_manager, merge_manager_dashboard, parse_league_managers},
         market::parse_market,
         squad::parse_squad,
         validation::api_id,
@@ -151,7 +151,13 @@ pub async fn force_refresh_league(
         .filter(|value| *value > 0)
         .sum();
 
+    let own_user = state.own_user(&token).await;
     let mut db = KickTrackDatabase::open_default()?;
+    mark_own_manager(
+        &mut managers,
+        own_user.as_ref(),
+        db.self_manager_id(&league_id)?.as_deref(),
+    );
     let snapshot_count = db.record_force_refresh_market_values(&snapshots)?;
     db.record_force_refresh_dashboard(&league_id, squad_value, account.budget)?;
     if !managers.is_empty() {

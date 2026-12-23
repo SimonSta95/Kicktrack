@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FORMATIONS, optimizeLineup, projectPlayer, simulateTransfer } from "../src/features/planning/planning-model.ts";
+import { FORMATIONS, bestLineup, projectPlayer, simulateTransfer } from "../src/features/planning/planning-model.ts";
 
 function player(id, position, points, marketValue = 5_000_000) {
   return {
@@ -25,7 +25,7 @@ function fullSquad() {
 }
 
 test("optimizer respects the selected formation", () => {
-  const lineup = optimizeLineup(fullSquad(), FORMATIONS.find((item) => item.id === "4-4-2"));
+  const lineup = bestLineup(fullSquad(), FORMATIONS.find((item) => item.id === "4-4-2"));
   assert.ok(lineup);
   assert.equal(lineup.length, 11);
   assert.equal(lineup.filter((entry) => entry.position === "DEFENDER").length, 4);
@@ -49,4 +49,33 @@ test("transfer simulation finds a valid sale for a full squad", () => {
   assert.equal(result.sales.length, 1);
   assert.ok(result.remainingBudget >= 0);
   assert.ok(result.lineup.some((entry) => entry.id === "new"));
+});
+
+test("injured and suspended players are discounted by status code without a text", () => {
+  const factor = (status, statusList = []) => projectPlayer({ ...player("x", "FORWARD", 100), status, statusList }, undefined, []).availabilityFactor;
+  for (const code of [1, 8, 16, 32, 64, 128, 256]) assert.equal(factor(code), 0.15, `status ${code}`);
+  assert.equal(factor(0, [1]), 0.15);
+  assert.equal(factor(3), 0.15);
+  assert.equal(factor(2), 0.65);
+  assert.equal(factor(4), 0.65);
+  assert.equal(factor(0), 1);
+});
+
+test("a squad without a goalkeeper still gets a lineup and a transfer simulation", () => {
+  const formation = FORMATIONS.find((item) => item.id === "4-4-2");
+  const squad = fullSquad().filter((entry) => entry.position !== "GOALKEEPER");
+  assert.equal(bestLineup(squad, formation).length, 10);
+  const keeper = projected("new", "GOALKEEPER", 60, 3_000_000);
+  const result = simulateTransfer(squad, keeper, 3_000_000, 5_000_000, formation);
+  assert.equal(result.lineup.length, 11);
+  assert.ok(result.pointsDelta > 0);
+});
+
+test("tells an away match from a missing match and a missing fixture list", () => {
+  const fixture = { matchId: "m", homeTeamId: "x", awayTeamId: "home", homeTeamName: "X", awayTeamName: "H", kickoff: null };
+  const base = player("p", "MIDFIELDER", 100);
+  assert.equal(projectPlayer(base, undefined, [{ ...fixture, homeTeamId: "home", awayTeamId: "x" }]).venue, "home");
+  assert.equal(projectPlayer(base, undefined, [fixture]).venue, "away");
+  assert.equal(projectPlayer(base, undefined, [{ ...fixture, awayTeamId: "y" }]).venue, "none");
+  assert.equal(projectPlayer(base, undefined, []).venue, "unknown");
 });

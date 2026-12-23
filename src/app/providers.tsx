@@ -1,7 +1,18 @@
 import type { PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isSessionExpiredError } from "@/lib/session-error";
 
-const queryClient = new QueryClient({
+// Re-check the session once a request reports it as expired. ProtectedRoute then
+// either continues with a renewed token or redirects to the login page.
+function recheckExpiredSession(error: unknown) {
+  if (isSessionExpiredError(error)) {
+    void queryClient.invalidateQueries({ queryKey: ["auth", "session"] });
+  }
+}
+
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: recheckExpiredSession }),
+  mutationCache: new MutationCache({ onError: recheckExpiredSession }),
   defaultOptions: {
     queries: {
       retry: 1,

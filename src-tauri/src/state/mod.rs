@@ -1,18 +1,22 @@
 use std::{
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 
-use crate::kickbase::{client::KickbaseClient, error::CommandError};
+use crate::kickbase::{
+    account::parse_account_user, client::KickbaseClient, error::CommandError, league::OwnUser,
+};
 
 const KEYRING_SERVICE: &str = "KickTrack";
 const KEYRING_ACCOUNT: &str = "kickbase-session";
 const EXPIRY_SAFETY_MARGIN_SECONDS: u64 = 5 * 60;
+/// A fresh token that is refused again must not trigger one login per request.
+const REJECTED_RENEWAL_COOLDOWN: Duration = Duration::from_secs(5 * 60);
 const FALLBACK_REFRESH_SECONDS: u64 = 6 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +47,9 @@ pub struct AppState {
     pub player_request_limit: Arc<tokio::sync::Semaphore>,
     pub session: Mutex<Option<KickbaseSession>>,
     refresh_lock: AsyncMutex<()>,
+    last_rejected_renewal: Mutex<Option<Instant>>,
+    /// Signed-in user together with the token it was resolved for.
+    own_user: Mutex<Option<(String, OwnUser)>>,
 }
 
 impl AppState {
@@ -52,7 +59,42 @@ impl AppState {
             player_request_limit: Arc::new(tokio::sync::Semaphore::new(4)),
             session: Mutex::new(None),
             refresh_lock: AsyncMutex::new(()),
+            last_rejected_renewal: Mutex::new(None),
+            own_user: Mutex::new(None),
         })
+    }
+
+    /// Serializes login and logout with a running token renewal, so the renewal
+    /// cannot write an old session back afterwards.
+    pub async fn lock_session_changes(&self) -> AsyncMutexGuard<'_, ()> {
+        self.refresh_lock.lock().await
+    }
+
+    /// Resolves the signed-in user once per token. Callers treat a missing user as
+    /// "unknown" because it only adds context to other data.
+    pub async fn own_user(&self, token: &str) -> Option<OwnUser> {
+        if let Ok(cached) = self.own_user.lock() {
+            if let Some((_, user)) = cached.as_ref().filter(|(known, _)| known == token) {
+                return Some(user.clone());
+            }
+        }
+        let settings = self
+            .kickbase
+            .get_json(token, "/v4/user/settings")
+            .await
+            .ok()?;
+        let account = parse_account_user(&settings);
+        if account.id.is_none() && account.username.is_none() {
+            return None;
+        }
+        let user = OwnUser {
+            id: account.id,
+            name: account.username,
+        };
+        if let Ok(mut cached) = self.own_user.lock() {
+            *cached = Some((token.to_owned(), user.clone()));
+        }
+        Some(user)
     }
 
     pub async fn active_token(&self) -> Result<String, CommandError> {
@@ -75,7 +117,8 @@ impl AppState {
             return Err(CommandError::session_expired());
         };
 
-        if !session_expires_soon(&persisted.session) {
+        let rejected = self.kickbase.is_rejected(&persisted.session.token);
+        if !rejected && !session_expires_soon(&persisted.session) {
             let token = persisted.session.token.clone();
             self.set_memory_session(persisted.session)?;
             return Ok(token);
@@ -91,6 +134,11 @@ impl AppState {
             return Err(CommandError::session_expired());
         };
 
+        if rejected && self.renewal_was_just_rejected() {
+            self.clear_memory_session()?;
+            return Err(CommandError::session_expired());
+        }
+
         let response = match self
             .kickbase
             .login(credentials.email.trim(), &credentials.password)
@@ -105,6 +153,9 @@ impl AppState {
                 return Err(error);
             }
         };
+        if rejected {
+            self.note_rejected_renewal();
+        }
         let session = KickbaseSession {
             token: response.tkn,
             token_expires_at: response.tknex,
@@ -129,8 +180,24 @@ impl AppState {
         })?;
         Ok(session
             .as_ref()
-            .filter(|value| !session_expires_soon(value))
+            .filter(|value| {
+                !session_expires_soon(value) && !self.kickbase.is_rejected(&value.token)
+            })
             .map(|value| value.token.clone()))
+    }
+
+    fn renewal_was_just_rejected(&self) -> bool {
+        self.last_rejected_renewal
+            .lock()
+            .ok()
+            .and_then(|value| *value)
+            .is_some_and(|renewed| renewed.elapsed() < REJECTED_RENEWAL_COOLDOWN)
+    }
+
+    fn note_rejected_renewal(&self) {
+        if let Ok(mut value) = self.last_rejected_renewal.lock() {
+            *value = Some(Instant::now());
+        }
     }
 
     pub fn set_memory_session(&self, value: KickbaseSession) -> Result<(), CommandError> {
@@ -295,5 +362,54 @@ mod tests {
             remembered: false,
             refresh_after_epoch: None,
         }));
+    }
+
+    fn remembered_session(token: &str) -> KickbaseSession {
+        KickbaseSession {
+            token: token.to_string(),
+            token_expires_at: None,
+            remembered: true,
+            refresh_after_epoch: Some(default_refresh_after_epoch()),
+        }
+    }
+
+    #[test]
+    fn a_rejected_token_is_no_longer_used() {
+        let state = AppState::new().expect("state");
+        state
+            .set_memory_session(remembered_session("old"))
+            .expect("session");
+        assert_eq!(
+            state.current_valid_token().expect("token").as_deref(),
+            Some("old")
+        );
+
+        state.kickbase.reject_token("old");
+        assert_eq!(state.current_valid_token().expect("token"), None);
+
+        state
+            .set_memory_session(remembered_session("new"))
+            .expect("session");
+        assert_eq!(
+            state.current_valid_token().expect("token").as_deref(),
+            Some("new")
+        );
+    }
+
+    #[test]
+    fn rejected_renewals_are_throttled() {
+        let state = AppState::new().expect("state");
+        assert!(!state.renewal_was_just_rejected());
+        state.note_rejected_renewal();
+        assert!(state.renewal_was_just_rejected());
+    }
+
+    #[test]
+    fn session_changes_wait_for_a_running_renewal() {
+        let state = AppState::new().expect("state");
+        let renewal = tauri::async_runtime::block_on(state.lock_session_changes());
+        assert!(state.refresh_lock.try_lock().is_err());
+        drop(renewal);
+        assert!(state.refresh_lock.try_lock().is_ok());
     }
 }

@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ImageDown, RefreshCw, X, XCircle } from "lucide-react";
+import { SideDrawer } from "@/components/ui/SideDrawer";
+import { errorMessage } from "@/lib/error-message";
 import { acceptPortraitCandidate, getPortraitManagerState, rejectPortraitCandidate, syncMissingPortraits } from "./api";
 import "./portrait-manager.css";
 
@@ -30,15 +32,8 @@ export function PortraitManagerDrawer({ leagueId, onClose }: { leagueId: string;
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["assets", "portraits"] }),
   });
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const state = stateQuery.data;
-  return <div className="portrait-manager-layer" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
-    <aside className="portrait-manager-drawer" role="dialog" aria-modal="true" aria-label="Spielerbilder verwalten">
+  return <SideDrawer label="Spielerbilder verwalten" className="portrait-manager-drawer" onClose={onClose}>
       <header className="portrait-manager-header">
         <div><span>ASSETS</span><h2>SPIELERBILDER</h2><p>Legacy-Mappings zuerst, FotMob nur für fehlende Zuordnungen.</p></div>
         <button type="button" onClick={onClose} aria-label="Schließen"><X size={19}/></button>
@@ -54,7 +49,7 @@ export function PortraitManagerDrawer({ leagueId, onClose }: { leagueId: string;
           <button type="button" disabled={syncMutation.isPending} onClick={() => syncMutation.mutate(true)}><RefreshCw size={15}/> Fehlgeschlagene erneut</button>
         </div>
         {lastMessage ? <p className="portrait-manager-message">{lastMessage}</p> : null}
-        {syncMutation.isError ? <p className="portrait-manager-message is-error">{errorMessage(syncMutation.error)}</p> : null}
+        {syncMutation.isError ? <p className="portrait-manager-message is-error">{errorMessage(syncMutation.error, "Spielerbilder konnten nicht aktualisiert werden.")}</p> : null}
 
         <section className="portrait-review">
           <div className="portrait-review__title"><strong>Unsichere Zuordnungen</strong><span>{state?.reviewItems.length ?? 0}</span></div>
@@ -67,9 +62,7 @@ export function PortraitManagerDrawer({ leagueId, onClose }: { leagueId: string;
           </article>) : <p className="portrait-review-empty">Keine offenen Prüffälle.</p>}
         </section>
       </div>
-    </aside>
-  </div>;
+    </SideDrawer>;
 }
 
 function Metric({ label, value }: { label: string; value: number }) { return <div><span>{label}</span><strong>{value}</strong></div>; }
-function errorMessage(error: unknown) { return error instanceof Error ? error.message : typeof error === "string" ? error : "Spielerbilder konnten nicht aktualisiert werden."; }

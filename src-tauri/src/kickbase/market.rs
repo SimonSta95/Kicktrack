@@ -2,7 +2,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::error::CommandError;
-use super::squad::PlayerPosition;
+use super::json::*;
+use super::player_fields::separate_first_name;
+use super::squad::{parse_position, PlayerPosition};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,7 +92,7 @@ fn parse_entry(value: &Value) -> Option<MarketEntry> {
 
     Some(MarketEntry {
         player_id,
-        first_name: sanitized_first_name(string_value(value, &["fn", "firstName"]), &name),
+        first_name: separate_first_name(string_value(value, &["fn", "firstName"]), &name),
         name,
         team_id: string_value(value, &["tid", "teamId"]),
         club_name: None,
@@ -138,7 +140,7 @@ pub fn parse_visible_offers(value: &Value) -> Vec<MarketOffer> {
 }
 
 pub fn transfer_offer_count(value: &Value) -> Option<i64> {
-    find_integer_recursive(value, &["ofc", "offerCount"], 0).or_else(|| {
+    nested_integer_value(value, &["ofc", "offerCount"]).or_else(|| {
         let count = parse_visible_offers(value).len();
         if count > 0 {
             Some(count as i64)
@@ -220,40 +222,6 @@ fn find_offer_array(value: &Value, depth: usize) -> Option<&Vec<Value>> {
     }
 }
 
-fn find_integer_recursive(value: &Value, keys: &[&str], depth: usize) -> Option<i64> {
-    if depth > 5 {
-        return None;
-    }
-    if let Some(found) = integer_value(value, keys) {
-        return Some(found);
-    }
-    match value {
-        Value::Object(map) => map
-            .values()
-            .find_map(|child| find_integer_recursive(child, keys, depth + 1)),
-        Value::Array(items) => items
-            .iter()
-            .find_map(|child| find_integer_recursive(child, keys, depth + 1)),
-        _ => None,
-    }
-}
-
-fn sanitized_first_name(first_name: Option<String>, display_name: &str) -> Option<String> {
-    let first = first_name?.trim().to_string();
-    if first.is_empty() {
-        return None;
-    }
-    let display = display_name.trim();
-    if display.eq_ignore_ascii_case(&first)
-        || display
-            .to_lowercase()
-            .starts_with(&format!("{} ", first.to_lowercase()))
-    {
-        return None;
-    }
-    Some(first)
-}
-
 fn parse_seller(value: Option<&Value>) -> (Option<String>, Option<String>, bool) {
     let Some(value) = value else {
         return (None, Some("Kickbase".to_string()), true);
@@ -272,70 +240,6 @@ fn parse_seller(value: Option<&Value>) -> (Option<String>, Option<String>, bool)
         Value::Number(number) => (Some(number.to_string()), None, false),
         _ => (None, None, false),
     }
-}
-
-fn parse_position(value: Option<i64>) -> PlayerPosition {
-    match value {
-        Some(1) => PlayerPosition::Goalkeeper,
-        Some(2) => PlayerPosition::Defender,
-        Some(3) => PlayerPosition::Midfielder,
-        Some(4) => PlayerPosition::Forward,
-        _ => PlayerPosition::Unknown,
-    }
-}
-
-fn string_value(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::String(text) if !text.trim().is_empty() => Some(text.to_string()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-    })
-}
-
-fn integer_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter()
-        .find_map(|key| value.get(*key).and_then(number_as_i64))
-}
-
-fn number_as_i64(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
-            .or_else(|| number.as_f64().map(|value| value.round() as i64)),
-        Value::String(text) => text
-            .parse::<i64>()
-            .ok()
-            .or_else(|| text.parse::<f64>().ok().map(|value| value.round() as i64)),
-        _ => None,
-    }
-}
-
-fn number_value(value: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_f64(),
-            Value::String(text) => text.parse::<f64>().ok(),
-            _ => None,
-        })
-    })
-}
-
-fn bool_value(value: &Value, keys: &[&str]) -> Option<bool> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Bool(flag) => Some(*flag),
-            Value::Number(number) => number.as_i64().map(|number| number != 0),
-            Value::String(text) => match text.as_str() {
-                "true" | "1" => Some(true),
-                "false" | "0" => Some(false),
-                _ => None,
-            },
-            _ => None,
-        })
-    })
 }
 
 fn integer_array(value: &Value, keys: &[&str]) -> Vec<i64> {

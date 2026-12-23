@@ -5,32 +5,17 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::{
+    db::KickTrackDatabase,
     kickbase::{
         error::CommandError,
-        league::parse_league_managers,
-        market::parse_market,
-        squad::{parse_squad, PlayerPosition},
+        json::{integer_value, list_items, string_value},
+        league::{mark_own_manager, parse_league_managers, LeagueManager},
+        market::{parse_market, MarketEntry},
+        squad::{parse_squad, PlayerPosition, SquadResponse},
         validation::api_id,
     },
     state::AppState,
 };
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FairValueReferencePlayer {
-    pub player_id: String,
-    pub position: Option<i64>,
-    pub market_value: i64,
-    pub average_points: f64,
-    pub total_points: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FairValueReferenceResponse {
-    pub players: Vec<FairValueReferencePlayer>,
-    pub sample_size: usize,
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,103 +61,59 @@ pub async fn fair_value_dataset(
         .kickbase
         .get_json(&token, &format!("/v4/leagues/{league_id}/market"))
         .await?;
-    let managers = parse_league_managers(&managers_payload, &Value::Null);
+    let mut managers = parse_league_managers(&managers_payload, &Value::Null);
+    let own_user = state.own_user(&token).await;
+    let stored_own_id = KickTrackDatabase::open_default()?.self_manager_id(&league_id)?;
+    mark_own_manager(&mut managers, own_user.as_ref(), stored_own_id.as_deref());
     let manager_count = managers.len();
     let manager_meta = managers
         .iter()
         .map(|manager| (manager.id.clone(), (manager.name.clone(), manager.is_self)))
         .collect::<HashMap<_, _>>();
 
-    let semaphore = state.player_request_limit.clone();
-    let mut tasks = tokio::task::JoinSet::new();
-    for manager in managers {
-        let manager_id = match api_id(&manager.id, "Manager-ID") {
-            Ok(manager_id) => manager_id,
-            Err(_) => continue,
-        };
-        let client = state.kickbase.clone();
-        let token = token.clone();
-        let league_id = league_id.clone();
-        let semaphore = semaphore.clone();
-        tasks.spawn(async move {
-            let result = match semaphore.acquire_owned().await {
-                Ok(_permit) => client
-                    .get_json(
-                        &token,
-                        &format!("/v4/leagues/{league_id}/managers/{manager_id}/squad"),
-                    )
-                    .await
-                    .and_then(|payload| parse_squad(&payload)),
-                Err(_) => Err(CommandError::internal(
-                    "Die Fair-Value-Datenabfrage wurde abgebrochen.",
-                )),
-            };
-            (manager_id, result)
-        });
-    }
-
     let mut by_id = HashMap::<String, FairValueDatasetPlayer>::new();
     let mut loaded_manager_count = 0usize;
-    while let Some(result) = tasks.join_next().await {
-        match result {
-            Ok((manager_id, Ok(squad))) => {
-                loaded_manager_count += 1;
-                let (owner_name, owner_is_self) = manager_meta
-                    .get(&manager_id)
-                    .cloned()
-                    .unwrap_or_else(|| (format!("Manager {manager_id}"), false));
-                for player in squad.players {
-                    let Some(position) = position_code(&player.position) else {
-                        continue;
-                    };
-                    let (Some(market_value), Some(average_points), Some(total_points)) = (
-                        player.market_value,
-                        player.average_points,
-                        player.points_total,
-                    ) else {
-                        continue;
-                    };
-                    if market_value <= 0
-                        || average_points <= 0.0
-                        || !average_points.is_finite()
-                        || total_points <= 0
-                    {
-                        continue;
-                    }
-                    by_id.insert(
-                        player.id.clone(),
-                        FairValueDatasetPlayer {
-                            player_id: player.id,
-                            name: player.name,
-                            first_name: player.first_name,
-                            position,
-                            market_value,
-                            average_points,
-                            total_points,
-                            status: player.status.unwrap_or(0),
-                            owner_id: Some(manager_id.clone()),
-                            owner_name: Some(owner_name.clone()),
-                            owner_is_self,
-                            on_market: false,
-                        },
-                    );
-                }
+    for (manager_id, squad) in load_manager_squads(&state, &token, &league_id, &managers).await {
+        loaded_manager_count += 1;
+        let (owner_name, owner_is_self) = manager_meta
+            .get(&manager_id)
+            .cloned()
+            .unwrap_or_else(|| (format!("Manager {manager_id}"), false));
+        for player in squad.players {
+            let Some(position) = position_code(&player.position) else {
+                continue;
+            };
+            let (Some(market_value), Some(average_points), Some(total_points)) = (
+                player.market_value,
+                player.average_points,
+                player.points_total,
+            ) else {
+                continue;
+            };
+            if market_value <= 0
+                || average_points <= 0.0
+                || !average_points.is_finite()
+                || total_points <= 0
+            {
+                continue;
             }
-            Ok((_manager_id, Err(_error))) => {
-                #[cfg(debug_assertions)]
-                crate::kt_debug!(
-                    "[KickTrack][DEBUG][fair-value] manager={} squad_failed={:?}",
-                    _manager_id,
-                    _error
-                );
-            }
-            Err(_error) => {
-                #[cfg(debug_assertions)]
-                crate::kt_debug!(
-                    "[KickTrack][DEBUG][fair-value] squad_task_failed={:?}",
-                    _error
-                );
-            }
+            by_id.insert(
+                player.id.clone(),
+                FairValueDatasetPlayer {
+                    player_id: player.id,
+                    name: player.name,
+                    first_name: player.first_name,
+                    position,
+                    market_value,
+                    average_points,
+                    total_points,
+                    status: player.status.unwrap_or(0),
+                    owner_id: Some(manager_id.clone()),
+                    owner_name: Some(owner_name.clone()),
+                    owner_is_self,
+                    on_market: false,
+                },
+            );
         }
     }
 
@@ -252,6 +193,154 @@ pub async fn fair_value_dataset(
     })
 }
 
+/// Squads of all managers. A manager whose squad fails to load is left out.
+async fn load_manager_squads(
+    state: &AppState,
+    token: &str,
+    league_id: &str,
+    managers: &[LeagueManager],
+) -> Vec<(String, SquadResponse)> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for manager in managers {
+        let Ok(manager_id) = api_id(&manager.id, "Manager-ID") else {
+            continue;
+        };
+        let client = state.kickbase.clone();
+        let token = token.to_owned();
+        let limit = state.player_request_limit.clone();
+        let path = format!("/v4/leagues/{league_id}/managers/{manager_id}/squad");
+        tasks.spawn(async move {
+            let _permit = limit.acquire_owned().await.ok()?;
+            let payload = client.get_json(&token, &path).await.ok()?;
+            Some((manager_id, parse_squad(&payload).ok()?))
+        });
+    }
+    let mut squads = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        if let Ok(Some(squad)) = result {
+            squads.push(squad);
+        }
+    }
+    squads
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyMover {
+    pub player_id: String,
+    pub name: String,
+    pub team_id: Option<String>,
+    pub market_value: i64,
+    pub change: i64,
+    pub owner_name: Option<String>,
+    pub owner_is_self: bool,
+    pub on_market: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyMoversResponse {
+    /// Every known player whose market value moved, largest gain first.
+    pub players: Vec<DailyMover>,
+    pub manager_count: usize,
+    pub loaded_manager_count: usize,
+}
+
+/// Market value steps of the last refresh for all squads and the market.
+#[tauri::command]
+pub async fn daily_movers(
+    league_id: String,
+    state: State<'_, AppState>,
+) -> Result<DailyMoversResponse, CommandError> {
+    let league_id = api_id(&league_id, "Liga-ID")?;
+    let token = state.active_token().await?;
+    let managers_payload = state
+        .kickbase
+        .get_json(
+            &token,
+            &format!("/v4/leagues/{league_id}/settings/managers"),
+        )
+        .await?;
+    let market_payload = state
+        .kickbase
+        .get_json(&token, &format!("/v4/leagues/{league_id}/market"))
+        .await?;
+    let market = parse_market(&market_payload)?.entries;
+    let mut managers = parse_league_managers(&managers_payload, &Value::Null);
+    let own_user = state.own_user(&token).await;
+    let stored_own_id = KickTrackDatabase::open_default()?.self_manager_id(&league_id)?;
+    mark_own_manager(&mut managers, own_user.as_ref(), stored_own_id.as_deref());
+
+    let squads = load_manager_squads(&state, &token, &league_id, &managers).await;
+    Ok(DailyMoversResponse {
+        manager_count: managers.len(),
+        loaded_manager_count: squads.len(),
+        players: collect_daily_movers(&managers, squads, market),
+    })
+}
+
+fn collect_daily_movers(
+    managers: &[LeagueManager],
+    squads: Vec<(String, SquadResponse)>,
+    market: Vec<MarketEntry>,
+) -> Vec<DailyMover> {
+    let mut by_id = HashMap::<String, DailyMover>::new();
+    for (manager_id, squad) in squads {
+        let owner = managers.iter().find(|manager| manager.id == manager_id);
+        for player in squad.players {
+            let (Some(market_value), Some(change)) =
+                (player.market_value, player.market_value_change_24h)
+            else {
+                continue;
+            };
+            by_id.insert(
+                player.id.clone(),
+                DailyMover {
+                    player_id: player.id,
+                    name: player.name,
+                    team_id: player.team_id,
+                    market_value,
+                    change,
+                    owner_name: owner.map(|manager| manager.name.clone()),
+                    owner_is_self: owner.is_some_and(|manager| manager.is_self),
+                    on_market: false,
+                },
+            );
+        }
+    }
+    for entry in market {
+        if let Some(player) = by_id.get_mut(&entry.player_id) {
+            player.on_market = true;
+            continue;
+        }
+        let (Some(market_value), Some(change)) =
+            (entry.market_value, entry.market_value_change_24h)
+        else {
+            continue;
+        };
+        by_id.insert(
+            entry.player_id.clone(),
+            DailyMover {
+                player_id: entry.player_id,
+                name: entry.name,
+                team_id: entry.team_id,
+                market_value,
+                change,
+                owner_name: entry.seller_name,
+                owner_is_self: false,
+                on_market: true,
+            },
+        );
+    }
+
+    let mut players: Vec<_> = by_id
+        .into_values()
+        .filter(|player| player.market_value > 0 && player.change != 0)
+        .collect();
+    players.sort_by(|a, b| b.change.cmp(&a.change).then_with(|| a.name.cmp(&b.name)));
+    players
+}
+
 fn position_code(position: &PlayerPosition) -> Option<i64> {
     match position {
         PlayerPosition::Goalkeeper => Some(1),
@@ -260,73 +349,6 @@ fn position_code(position: &PlayerPosition) -> Option<i64> {
         PlayerPosition::Forward => Some(4),
         PlayerPosition::Unknown => None,
     }
-}
-
-#[tauri::command]
-pub async fn fair_value_reference(
-    state: State<'_, AppState>,
-) -> Result<FairValueReferenceResponse, CommandError> {
-    let token = state.active_token().await?;
-    let mut by_id: HashMap<String, FairValueReferencePlayer> = HashMap::new();
-
-    // The competition endpoint is capped at 25 entries, but the position filter
-    // is honored. Four position-scoped requests therefore give us a broad,
-    // current Bundesliga reference set without fanning out to player details.
-    for position in 1..=4 {
-        let payload = state
-            .kickbase
-            .get_json(
-                &token,
-                &format!("/v4/competitions/1/players?position={position}&sorting=1"),
-            )
-            .await?;
-        for player in parse_reference_players(&payload, Some(position)) {
-            by_id.insert(player.player_id.clone(), player);
-        }
-    }
-
-    let players = by_id.into_values().collect::<Vec<_>>();
-    let sample_size = players.len();
-
-    #[cfg(debug_assertions)]
-    crate::kt_debug!("[KickTrack][DEBUG][fair-value] reference_players={sample_size}");
-
-    Ok(FairValueReferenceResponse {
-        players,
-        sample_size,
-    })
-}
-
-fn parse_reference_players(
-    payload: &Value,
-    requested_position: Option<i64>,
-) -> Vec<FairValueReferencePlayer> {
-    let Some(items) = payload
-        .get("it")
-        .and_then(Value::as_array)
-        .or_else(|| payload.as_array())
-    else {
-        return Vec::new();
-    };
-
-    items
-        .iter()
-        .filter_map(|value| {
-            let player_id = string_value(value, &["i", "pi", "id", "playerId"])?;
-            let market_value = int_value(value, &["mv", "marketValue"])?;
-            let average_points = number_value(value, &["ap", "averagePoints"])?;
-            if market_value < 500_000 || !average_points.is_finite() || average_points <= 0.0 {
-                return None;
-            }
-            Some(FairValueReferencePlayer {
-                player_id,
-                position: int_value(value, &["pos", "position"]).or(requested_position),
-                market_value,
-                average_points,
-                total_points: int_value(value, &["p", "tp", "points", "pointsTotal"]),
-            })
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -479,7 +501,9 @@ pub async fn fixture_outlook(
     }
     for list in fixtures_by_team.values_mut() {
         list.sort_by_key(|item| item.day_number);
-        list.truncate(5);
+        // Clients show five matchdays. A few more keep postponed matches from
+        // shortening that range.
+        list.truncate(8);
     }
 
     let data_quality = if completed_matches >= 45 {
@@ -498,16 +522,9 @@ pub async fn fixture_outlook(
 }
 
 fn parse_all_fixtures(payload: &Value) -> Vec<RawFixture> {
-    let Some(days) = payload
-        .get("it")
-        .and_then(Value::as_array)
-        .or_else(|| payload.as_array())
-    else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for day in days {
-        let day_number = int_value(day, &["day", "dn", "dayNumber"]).unwrap_or(0);
+    for day in list_items(payload) {
+        let day_number = integer_value(day, &["day", "dn", "dayNumber"]).unwrap_or(0);
         let matches = day
             .get("it")
             .and_then(Value::as_array)
@@ -533,57 +550,22 @@ fn parse_all_fixtures(payload: &Value) -> Vec<RawFixture> {
                 away_name: string_value(value, &["t2sy", "t2n", "awayTeamName"])
                     .unwrap_or_else(|| "Auswärtsteam".into()),
                 kickoff: string_value(value, &["dt", "md", "date", "kickoff"]),
-                status: int_value(value, &["st", "status"]),
-                home_goals: int_value(value, &["t1g", "t1go", "hg", "homeGoals", "homeScore"]),
-                away_goals: int_value(value, &["t2g", "t2go", "ag", "awayGoals", "awayScore"]),
+                status: integer_value(value, &["st", "status"]),
+                home_goals: integer_value(value, &["t1g", "t1go", "hg", "homeGoals", "homeScore"]),
+                away_goals: integer_value(value, &["t2g", "t2go", "ag", "awayGoals", "awayScore"]),
             });
         }
     }
     out
 }
 
-fn string_value(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-    })
-}
-fn int_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_i64(),
-            Value::String(text) => text.parse::<i64>().ok(),
-            _ => None,
-        })
-    })
-}
-fn number_value(value: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_f64(),
-            Value::String(text) => text.replace(',', ".").parse::<f64>().ok(),
-            _ => None,
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{parse_all_fixtures, parse_reference_players};
+    use super::{collect_daily_movers, parse_all_fixtures};
+    use crate::kickbase::{
+        league::parse_league_managers, market::parse_market, squad::parse_squad,
+    };
     use serde_json::json;
-
-    #[test]
-    fn parses_reference_player() {
-        let rows = parse_reference_players(
-            &json!({"it":[{"i":"7","pos":3,"mv":10000000,"ap":105.5,"p":211}]}),
-            Some(3),
-        );
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].market_value, 10_000_000);
-    }
 
     #[test]
     fn parses_fixture_scores() {
@@ -592,5 +574,32 @@ mod tests {
         );
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].home_goals, Some(2));
+    }
+
+    #[test]
+    fn movers_combine_squads_and_market_without_duplicates() {
+        let managers =
+            parse_league_managers(&json!({"us": [{"i": "7", "unm": "Anna"}]}), &json!(null));
+        let squad = parse_squad(&json!({"it": [
+            {"pi": "1", "pn": "Auf", "mv": 5_000_000, "tfhmvt": 300_000},
+            {"pi": "2", "pn": "Ab", "mv": 4_000_000, "tfhmvt": -200_000},
+            {"pi": "3", "pn": "Gleich", "mv": 4_000_000, "tfhmvt": 0},
+        ]}))
+        .expect("squad");
+        let market = parse_market(&json!({"it": [
+            {"i": "1", "n": "Auf", "mv": 5_000_000, "tfhmvt": 300_000},
+            {"i": "9", "n": "Frei", "mv": 1_000_000, "tfhmvt": 100_000},
+        ]}))
+        .expect("market");
+
+        let movers = collect_daily_movers(&managers, vec![("7".into(), squad)], market.entries);
+        let order: Vec<_> = movers
+            .iter()
+            .map(|player| player.player_id.as_str())
+            .collect();
+        assert_eq!(order, ["1", "9", "2"]);
+        assert_eq!(movers[0].owner_name.as_deref(), Some("Anna"));
+        assert!(movers[0].on_market);
+        assert_eq!(movers[1].owner_name.as_deref(), Some("Kickbase"));
     }
 }

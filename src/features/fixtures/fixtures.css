@@ -1,0 +1,101 @@
+.fixtures-page {
+  --fixture-good: #1f63b5;
+  --fixture-hard: #b3322f;
+  --fixture-neutral: #383838;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--kb-white);
+}
+.fixtures-basis { color: var(--kb-light-grey); font-size: 13px; }
+.fixtures-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.fixtures-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--kb-light-grey);
+  font-size: 12px;
+}
+.fixtures-legend i {
+  width: 130px;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(to right in oklab, var(--fixture-hard), var(--fixture-neutral), var(--fixture-good));
+}
+.fixtures-frame {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #131519;
+}
+.fixtures-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-size: 13px;
+}
+.fixtures-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 34px;
+  padding: 0 8px;
+  background: #131519;
+  color: var(--kb-light-grey);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fixtures-table th:first-child { padding-left: 12px; text-align: left; }
+.fixtures-table td { padding: 0; text-align: center; }
+.fixtures-table .is-average {
+  width: 48px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.fixtures-table thead .is-average { font-size: 12px; font-weight: 600; }
+.fixtures-table .is-players { width: 24%; padding: 0 12px; text-align: left; }
+.fixtures-table .is-players button {
+  padding: 3px 0;
+  margin-right: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--kb-white);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+.fixtures-table .is-players button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fixtures-team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.fixtures-team img { width: 20px; height: 20px; object-fit: contain; }
+.fixtures-cell {
+  min-height: 38px;
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fixtures-cell:hover { outline: 2px solid var(--kb-white); outline-offset: -2px; }
+.fixtures-cell strong { font-size: 13px; line-height: 1.1; }
+.fixtures-cell small { font-size: 12px; line-height: 1.2; }
+.fixtures-cell abbr { text-decoration: none; }
+.fixtures-none { color: var(--kb-grey); }

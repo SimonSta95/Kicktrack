@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::json::*;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeagueManager {
@@ -25,7 +27,10 @@ pub struct LeagueOverviewResponse {
     pub managers: Vec<LeagueManager>,
 }
 
-pub fn parse_league_managers(managers_payload: &Value, ranking_payload: &Value) -> Vec<LeagueManager> {
+pub fn parse_league_managers(
+    managers_payload: &Value,
+    ranking_payload: &Value,
+) -> Vec<LeagueManager> {
     let mut by_id: HashMap<String, LeagueManager> = HashMap::new();
 
     for value in items(managers_payload) {
@@ -43,6 +48,44 @@ pub fn parse_league_managers(managers_payload: &Value, ranking_payload: &Value) 
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     managers
+}
+
+/// Account of the current session, used to find "me" among the league managers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnUser {
+    pub id: Option<String>,
+    pub name: Option<String>,
+}
+
+/// Flags the manager of the signed-in account. Kickbase does not reliably mark it
+/// in the league payloads, so the user ID decides, then an unambiguous user name.
+/// The stored manager only counts while the account is unknown: after an account
+/// switch it may belong to somebody else.
+pub fn mark_own_manager(
+    managers: &mut [LeagueManager],
+    own_user: Option<&OwnUser>,
+    stored_id: Option<&str>,
+) {
+    let own_id = match own_user {
+        Some(user) => managers
+            .iter()
+            .find(|manager| user.id.as_deref() == Some(manager.id.as_str()))
+            .or_else(|| {
+                let mut same_name = managers
+                    .iter()
+                    .filter(|manager| user.name.as_deref() == Some(manager.name.as_str()));
+                same_name.next().filter(|_| same_name.next().is_none())
+            }),
+        None => managers
+            .iter()
+            .find(|manager| stored_id == Some(manager.id.as_str())),
+    }
+    .map(|manager| manager.id.clone());
+    if let Some(own_id) = own_id {
+        for manager in managers.iter_mut() {
+            manager.is_self = manager.id == own_id;
+        }
+    }
 }
 
 fn absorb_manager(by_id: &mut HashMap<String, LeagueManager>, value: &Value) {
@@ -73,13 +116,15 @@ fn absorb_manager(by_id: &mut HashMap<String, LeagueManager>, value: &Value) {
     entry.is_self = bool_value(value, &["isu", "isUser", "is_user", "me"]).unwrap_or(entry.is_self);
     entry.team_value = integer_value(value, &["tv", "teamValue"]).or(entry.team_value);
     entry.profit = integer_value(value, &["prft", "profit"]).or(entry.profit);
-    entry.points = integer_value(value, &["tp", "p", "points", "totalPoints"]).or(entry.points);
-    entry.current_matchday_points = current_matchday_points(value).or(entry.current_matchday_points);
+    // `sp` and `spl` are the season points and the season place of the ranking.
+    entry.points =
+        integer_value(value, &["tp", "sp", "p", "points", "totalPoints"]).or(entry.points);
+    entry.current_matchday_points =
+        current_matchday_points(value).or(entry.current_matchday_points);
     entry.average_points = number_value(value, &["ap", "averagePoints"]).or(entry.average_points);
     entry.matchday_wins = integer_value(value, &["mdw", "matchdayWins"]).or(entry.matchday_wins);
-    entry.place = integer_value(value, &["pl", "place", "rank", "ranking"]).or(entry.place);
+    entry.place = integer_value(value, &["pl", "spl", "place", "rank", "ranking"]).or(entry.place);
 }
-
 
 pub fn merge_manager_dashboard(manager: &mut LeagueManager, payload: &Value) {
     if let Some(name) = string_value(payload, &["unm", "n", "name", "username"]) {
@@ -143,64 +188,53 @@ fn items(value: &Value) -> Vec<&Value> {
     Vec::new()
 }
 
-fn string_value(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::String(text) if !text.trim().is_empty() => Some(text.to_string()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-    })
-}
-
-fn integer_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| value.get(*key).and_then(number_as_i64))
-}
-
-fn number_as_i64(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(number) => number
-            .as_i64()
-            .or_else(|| number.as_u64().and_then(|value| i64::try_from(value).ok()))
-            .or_else(|| number.as_f64().map(|value| value.round() as i64)),
-        Value::String(text) => text
-            .parse::<i64>()
-            .ok()
-            .or_else(|| text.parse::<f64>().ok().map(|value| value.round() as i64)),
-        _ => None,
-    }
-}
-
-fn number_value(value: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_f64(),
-            Value::String(text) => text.parse::<f64>().ok(),
-            _ => None,
-        })
-    })
-}
-
-fn bool_value(value: &Value, keys: &[&str]) -> Option<bool> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Bool(flag) => Some(*flag),
-            Value::Number(number) => number.as_i64().map(|number| number != 0),
-            Value::String(text) => match text.as_str() {
-                "true" | "1" => Some(true),
-                "false" | "0" => Some(false),
-                _ => None,
-            },
-            _ => None,
-        })
-    })
-}
-
-
 #[cfg(test)]
 mod tests {
-    use super::current_matchday_points;
+    use super::{current_matchday_points, mark_own_manager, parse_league_managers, OwnUser};
     use serde_json::json;
+
+    #[test]
+    fn own_manager_follows_the_signed_in_account() {
+        let payload = json!({"us": [
+            {"i": "1", "unm": "Anna"}, {"i": 2, "unm": "Ben"},
+            {"i": "3", "unm": "Doppelt"}, {"i": "4", "unm": "Doppelt"}
+        ]});
+        let own = |id: Option<&str>, name: Option<&str>| {
+            let user = OwnUser {
+                id: id.map(str::to_owned),
+                name: name.map(str::to_owned),
+            };
+            let mut managers = parse_league_managers(&payload, &json!(null));
+            mark_own_manager(&mut managers, Some(&user), Some("1"));
+            managers
+                .into_iter()
+                .filter(|manager| manager.is_self)
+                .map(|manager| manager.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(own(Some("2"), Some("Anna")), ["2"]);
+        assert_eq!(own(Some("99"), Some("Ben")), ["2"]);
+        assert!(own(None, Some("Doppelt")).is_empty());
+        assert!(
+            own(Some("99"), None).is_empty(),
+            "the stored manager must not replace a known account"
+        );
+
+        let mut managers = parse_league_managers(&payload, &json!(null));
+        mark_own_manager(&mut managers, None, Some("1"));
+        assert!(managers.iter().all(|m| m.is_self == (m.id == "1")));
+    }
+
+    #[test]
+    fn reads_season_points_and_place_from_the_ranking() {
+        let ranking = json!({"day": 14, "us": [
+            {"i": "7", "n": "Anna", "sp": 15400, "mdp": 1441, "tv": 141787431, "spl": 1, "mdpl": 3}
+        ]});
+        let managers = parse_league_managers(&json!(null), &ranking);
+        assert_eq!(managers[0].points, Some(15400));
+        assert_eq!(managers[0].place, Some(1));
+        assert_eq!(managers[0].current_matchday_points, Some(1441));
+    }
 
     #[test]
     fn reads_live_matchday_points_from_ranking_field() {
@@ -209,7 +243,10 @@ mod tests {
 
     #[test]
     fn ignores_manager_points_history_for_live_points() {
-        assert_eq!(current_matchday_points(&json!({"ph": [1241, 650, 587]})), None);
+        assert_eq!(
+            current_matchday_points(&json!({"ph": [1241, 650, 587]})),
+            None
+        );
     }
 
     #[test]

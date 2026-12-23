@@ -1,23 +1,30 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Banknote,
   CalendarClock,
   Gavel,
   ShieldAlert,
+  Target,
   TrendingDown,
   TrendingUp,
   UsersRound,
   WalletCards,
 } from "lucide-react";
-import { getLeagueNextMatchday, getLeagueSquad } from "@/features/squad/api";
+import { useNextMatchday } from "@/features/squad/use-next-matchday";
 import { getPlayerStatusLabel } from "@/components/player-status/PlayerStatus";
-import { getLeagueMarket } from "@/features/market/api";
 import { useMvPredictions } from "@/features/analytics/use-mv-predictions";
 import { ForceUpdateButton, lastForceRefresh } from "@/features/refresh/ForceUpdateButton";
+import { Metric, MetricStrip } from "@/components/ui/MetricStrip";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { PredictionReportDrawer, usePredictionReport } from "@/features/analytics/PredictionReportDrawer";
+import { summarizePredictions } from "@/features/analytics/prediction-report";
 import { HistoricalModelButton } from "@/features/analytics/HistoricalModelButton";
+import { DailyMoversPanel } from "./DailyMoversPanel";
+import { nextMatchdayStart } from "./matchday-deadline";
 import type { AccountUser, LeagueAccountContext } from "./types";
+import { useMarketQuery, useSquadQuery } from "@/hooks/use-league-data";
+import { NO_VALUE, formatBerlinDateTime, formatCompactCurrency, formatCurrency, formatDuration, formatKickoff, formatRate, formatSignedCurrency, toneOf } from "@/lib/format";
 import { DEFAULT_SQUAD_LIMIT } from "@/lib/kickbase-rules";
 import "./account-overview.css";
 
@@ -25,12 +32,6 @@ type Props = {
   user?: AccountUser | null;
   league: LeagueAccountContext;
 };
-
-const moneyFormatter = new Intl.NumberFormat("de-DE", {
-  style: "currency",
-  currency: "EUR",
-  maximumFractionDigits: 0,
-});
 
 const compactMoneyFormatter = new Intl.NumberFormat("de-DE", {
   style: "currency",
@@ -41,19 +42,11 @@ const compactMoneyFormatter = new Intl.NumberFormat("de-DE", {
 
 export function AccountOverviewPage({ league }: Props) {
   const [, rerender] = useState(0);
-  const squadQuery = useQuery({
-    queryKey: ["squad", league.leagueId],
-    queryFn: () => getLeagueSquad(league.leagueId),
-  });
-  const marketQuery = useQuery({
-    queryKey: ["market", league.leagueId],
-    queryFn: () => getLeagueMarket(league.leagueId),
-  });
-  const nextMatchdayQuery = useQuery({
-    queryKey: ["next-matchday", league.leagueId],
-    queryFn: () => getLeagueNextMatchday(league.leagueId),
-    staleTime: 15 * 60 * 1000,
-  });
+  const [reportOpen, setReportOpen] = useState(false);
+  const now = useMinuteClock();
+  const squadQuery = useSquadQuery(league.leagueId);
+  const marketQuery = useMarketQuery(league.leagueId);
+  const nextMatchdayQuery = useNextMatchday(league.leagueId);
 
   const squad = squadQuery.data?.players ?? [];
   const market = marketQuery.data?.entries ?? [];
@@ -112,7 +105,6 @@ export function AccountOverviewPage({ league }: Props) {
       .sort((a, b) => (a.kickoff ?? "").localeCompare(b.kickoff ?? ""));
   }, [nextMatchdayQuery.data?.fixtures, squad]);
 
-  const friday = fridayDeadline();
   const missingForPlus = Math.max(0, -(league.budget ?? 0));
   const riskAfterBids = (league.budgetAfterActiveBids ?? 0) < 0;
   const deadlineTone =
@@ -120,95 +112,74 @@ export function AccountOverviewPage({ league }: Props) {
     riskAfterBids ? "warning" :
     "positive";
 
+  const nextStart = nextMatchdayStart(nextMatchdayQuery.data?.matchdayStarts ?? [], now);
+  const reportQuery = usePredictionReport(league.leagueId);
+  const forecast = summarizePredictions(reportQuery.data?.days ?? []);
   const lastRefresh = lastForceRefresh(league.leagueId);
 
   return (
     <div className="overview-page">
-      <header className="overview-header">
-        <div>
-          <h1>ÜBERSICHT</h1>
-          <p>Dein Liga-Cockpit für Budget, Kader, Markt und das nächste 22-Uhr-Update.</p>
-        </div>
-        <div className="overview-header__actions">
-          <span className="overview-refresh-time">
-            {lastRefresh ? `Zuletzt komplett: ${formatTime(lastRefresh)}` : "Noch kein komplettes Force Update"}
-          </span>
-          <HistoricalModelButton leagueId={league.leagueId} />
-          <ForceUpdateButton leagueId={league.leagueId} onFinished={() => rerender((value) => value + 1)} />
-        </div>
-      </header>
+      <PageHeader title="Übersicht" subtitle="Budget, Kader und Markt deiner Liga auf einen Blick.">
+        <span className="overview-refresh-time">
+          {lastRefresh ? `Alles aktualisiert: ${formatBerlinDateTime(lastRefresh)}` : "Noch nie alles aktualisiert"}
+        </span>
+        <ForceUpdateButton leagueId={league.leagueId} onFinished={() => rerender((value) => value + 1)} />
+      </PageHeader>
 
-      <section className="overview-metrics">
+      <MetricStrip>
+        <Metric icon={<Banknote />} label="Verfügbar" value={formatCurrency(league.budget)} tone={toneOf(league.budget)} hint="Dein Kontostand" />
         <Metric
-          icon={<Banknote size={17} />}
-          label="Aktuell verfügbar"
-          value={money(league.budget)}
-          tone={tone(league.budget)}
-          hint="Kickbase Budget"
-        />
-        <Metric
-          icon={<WalletCards size={17} />}
+          icon={<WalletCards />}
           label="Nach Geboten"
-          value={money(league.budgetAfterActiveBids)}
-          tone={tone(league.budgetAfterActiveBids)}
-          hint={`${activeBids.length} aktive${activeBids.length === 1 ? "s" : ""} Gebot${activeBids.length === 1 ? "" : "e"}`}
+          value={formatCurrency(league.budgetAfterActiveBids)}
+          tone={toneOf(league.budgetAfterActiveBids)}
+          hint={`${activeBids.length} ${activeBids.length === 1 ? "aktives Gebot" : "aktive Gebote"}`}
         />
+        <Metric icon={<UsersRound />} label="Kaderwert" value={formatCurrency(squadValue)} hint={`${liveSquadSize} von ${squadLimit} Spielern · ${slotsFree} frei`} />
+        <Metric icon={<TrendingUp />} label="Kader 24 Std." value={formatSignedCurrency(squadDelta24h)} tone={toneOf(squadDelta24h)} hint="Summe aller Marktwertänderungen" />
         <Metric
-          icon={<UsersRound size={17} />}
-          label="Kaderwert"
-          value={money(squadValue)}
-          hint={`${liveSquadSize} / ${squadLimit} · ${slotsFree} frei`}
+          icon={<CalendarClock />}
+          label="Prognose 22 Uhr"
+          value={predictionQuery.isLoading ? "…" : formatSignedCurrency(predictedSquadDelta)}
+          tone={toneOf(predictedSquadDelta)}
+          hint="Erwartete Änderung deines Kaders"
         />
-        <Metric
-          icon={<TrendingUp size={17} />}
-          label="Kader 24H"
-          value={signedMoney(squadDelta24h)}
-          tone={tone(squadDelta24h)}
-          hint="Summe der aktuellen MW-Schritte"
-        />
-        <Metric
-          icon={<CalendarClock size={17} />}
-          label="Nächstes 22U"
-          value={predictionQuery.isLoading ? "…" : signedMoney(predictedSquadDelta)}
-          tone={tone(predictedSquadDelta)}
-          hint="Modell-Summe für deinen Kader"
-        />
-      </section>
+      </MetricStrip>
 
-      <section className={`friday-card is-${deadlineTone}`}>
-        <div className="friday-card__icon"><CalendarClock size={21} /></div>
-        <div className="friday-card__main">
-          <span>FREITAG · 20:00</span>
-          <strong>{friday.label}</strong>
+      <section className={`deadline-card is-${deadlineTone}`}>
+        <div className="deadline-card__icon"><CalendarClock size={21} /></div>
+        <div className="deadline-card__main">
+          <span>{nextStart ? `Spieltag ${nextStart.dayNumber} · ${formatKickoff(nextStart.kickoff)} Uhr` : "Nächster Spieltag"}</span>
+          <strong>{nextStart ? `Noch ${countdownLabel(nextStart.seconds)}` : nextMatchdayQuery.isLoading ? "Spielplan wird geladen …" : "Kein Termin bekannt"}</strong>
           <p>
             {(league.budget ?? 0) < 0
-              ? `Du musst aktuell noch ${money(missingForPlus)} realisieren, um im Plus zu sein.`
+              ? `Dir fehlen noch ${formatCurrency(missingForPlus)}, um bis zum Anpfiff im Plus zu sein.`
               : riskAfterBids
                 ? "Aktuell bist du im Plus, nach deinen offenen Geboten aber im Minus."
-                : "Du bist aktuell im Plus. Offene Gebote gefährden die Deadline derzeit nicht."}
+                : "Du bist im Plus. Auch deine offenen Gebote ändern daran nichts."}
           </p>
         </div>
-        <div className="friday-card__numbers">
-          <span>Jetzt</span><strong className={toneClass(league.budget)}>{money(league.budget)}</strong>
-          <span>Nach Geboten</span><strong className={toneClass(league.budgetAfterActiveBids)}>{money(league.budgetAfterActiveBids)}</strong>
+        <div className="deadline-card__numbers">
+          <span>Jetzt</span><strong className={toneClass(league.budget)}>{formatCurrency(league.budget)}</strong>
+          <span>Nach Geboten</span><strong className={toneClass(league.budgetAfterActiveBids)}>{formatCurrency(league.budgetAfterActiveBids)}</strong>
         </div>
       </section>
 
       <div className="overview-grid">
-        <OverviewPanel title="AKTIVE GEBOTE" icon={<Gavel size={16} />} badge={String(activeBids.length)}>
+        <OverviewPanel title="Aktive Gebote" icon={<Gavel size={16} />} badge={String(activeBids.length)}>
           {activeBids.length ? (
             <div className="overview-list">
               {activeBids.slice(0, 5).map((entry) => (
                 <div key={entry.playerId} className="overview-list__row">
                   <div><strong>{entry.name}</strong><span>{remaining(entry.expiresInSeconds)}</span></div>
-                  <b>{money(entry.ownOffer)}</b>
+                  <b>{formatCurrency(entry.ownOffer)}</b>
                 </div>
               ))}
             </div>
           ) : <Empty>Keine aktiven Gebote.</Empty>}
         </OverviewPanel>
 
-        <OverviewPanel title="KADER-AUFFÄLLIGKEITEN" icon={<ShieldAlert size={16} />} badge={String(statusProblems.length)}>
+        <OverviewPanel title="Ausfälle und Risiken im Kader" icon={<ShieldAlert size={16} />} badge={String(statusProblems.length)}>
           {statusProblems.length ? (
             <div className="overview-list">
               {statusProblems.slice(0, 5).map((player) => (
@@ -221,7 +192,7 @@ export function AccountOverviewPage({ league }: Props) {
           ) : <Empty>Keine Statusprobleme im Kader.</Empty>}
         </OverviewPanel>
 
-        <OverviewPanel title="MW-BEWEGUNGEN" icon={<TrendingUp size={16} />} badge="24H">
+        <OverviewPanel title="Größte Änderungen im Kader" icon={<TrendingUp size={16} />} badge="24 Std.">
           {movers.length ? (
             <div className="overview-list">
               {movers.map((player) => (
@@ -232,26 +203,33 @@ export function AccountOverviewPage({ league }: Props) {
                   </div>
                   <b className={toneClass(player.marketValueChange24h)}>
                     {(player.marketValueChange24h ?? 0) < 0 ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
-                    {signedMoney(player.marketValueChange24h)}
+                    {formatSignedCurrency(player.marketValueChange24h)}
                   </b>
                 </div>
               ))}
             </div>
-          ) : <Empty>Noch keine verwertbaren 24H-Daten.</Empty>}
+          ) : <Empty>Noch keine Marktwertänderungen bekannt.</Empty>}
         </OverviewPanel>
 
-        <OverviewPanel title="22U-AUSBLICK" icon={<CalendarClock size={16} />} badge={predictionQuery.data?.modelVersion ?? "—"}>
-          <div className="overview-forecast">
-            <div><span>Prognose Kader</span><strong className={toneClass(predictedSquadDelta)}>{predictionQuery.isLoading ? "…" : signedMoney(predictedSquadDelta)}</strong></div>
-            <div><span>Kaderspieler modelliert</span><strong>{predictionQuery.data?.predictions.length ?? 0}</strong></div>
-            <div><span>Walk-forward Direction</span><strong>{formatRate(predictionQuery.data?.quality.directionHitRate)}</strong></div>
-          </div>
+        <OverviewPanel title="Prognose-Bilanz" icon={<Target size={16} />} badge="Letzte 30 Tage">
+          {forecast ? (
+            <div className="overview-forecast">
+              <div><span>Richtung richtig</span><strong>{formatRate(forecast.hitRate)}</strong></div>
+              <div><span>Ø daneben</span><strong>{formatCompactCurrency(forecast.meanError)}</strong></div>
+              <button type="button" className="page-button" onClick={() => setReportOpen(true)}>Alle Ergebnisse</button>
+            </div>
+          ) : (
+            <Empty>{reportQuery.isLoading ? "Prognosen werden ausgewertet …" : reportQuery.isError ? "Die Prognose-Bilanz konnte nicht geladen werden." : "Noch keine ausgewertete Prognose. Öffne KickTrack vor und nach 22 Uhr."}</Empty>
+          )}
+          <HistoricalModelButton leagueId={league.leagueId} />
         </OverviewPanel>
+
+        <DailyMoversPanel leagueId={league.leagueId} />
 
         <OverviewPanel
-          title="NÄCHSTER SPIELTAG"
+          title="Nächster Spieltag"
           icon={<CalendarClock size={16} />}
-          badge={nextMatchdayQuery.data?.dayNumber != null ? `ST ${nextMatchdayQuery.data.dayNumber}` : "—"}
+          badge={nextMatchdayQuery.data?.dayNumber != null ? `Spieltag ${nextMatchdayQuery.data.dayNumber}` : "—"}
           wide
         >
           {nextMatchdayQuery.isLoading ? (
@@ -262,9 +240,9 @@ export function AccountOverviewPage({ league }: Props) {
                 <div key={fixture.id} className="overview-list__row overview-fixture-row">
                   <div>
                     <strong>{fixture.players}</strong>
-                    <span>{fixture.club} · {formatKickoff(fixture.kickoff)}</span>
+                    <span>{fixture.club} · {fixture.kickoff ? formatKickoff(fixture.kickoff) : "Termin offen"}</span>
                   </div>
-                  <b>{fixture.isHome ? "vs" : "@"} {fixture.opponent}</b>
+                  <b>{fixture.isHome ? "Heim gegen" : "Auswärts bei"} {fixture.opponent}</b>
                 </div>
               ))}
             </div>
@@ -275,20 +253,21 @@ export function AccountOverviewPage({ league }: Props) {
       </div>
 
       {(squadQuery.isError || marketQuery.isError || nextMatchdayQuery.isError) ? (
-        <div className="overview-warning"><AlertTriangle size={15} /> Einige Live-Daten konnten nicht vollständig geladen werden. Das Force Update versucht alle Kernbereiche erneut.</div>
+        <div className="overview-warning"><AlertTriangle size={15} /> Einige Live-Daten konnten nicht vollständig geladen werden. Mit „Alle Daten aktualisieren“ versuchst du es erneut.</div>
       ) : null}
+      {reportOpen ? <PredictionReportDrawer leagueId={league.leagueId} onClose={() => setReportOpen(false)} /> : null}
     </div>
   );
 }
 
-function Metric({ icon, label, value, hint, tone: valueTone = "neutral" }: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  hint: string;
-  tone?: "positive" | "negative" | "neutral";
-}) {
-  return <article className="overview-metric"><div>{icon}<span>{label}</span></div><strong className={`is-${valueTone}`}>{value}</strong><small>{hint}</small></article>;
+/** Current time, refreshed every minute for the countdown. */
+function useMinuteClock() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
 }
 
 function OverviewPanel({ title, icon, badge, children, wide = false }: { title: string; icon: ReactNode; badge: string; children: ReactNode; wide?: boolean }) {
@@ -299,82 +278,23 @@ function Empty({ children }: { children: ReactNode }) {
   return <div className="overview-empty">{children}</div>;
 }
 
-function fridayDeadline() {
-  const now = new Date();
-  const deadline = new Date(now);
-  const daysUntilFriday = (5 - now.getDay() + 7) % 7;
-  deadline.setDate(now.getDate() + daysUntilFriday);
-  deadline.setHours(20, 0, 0, 0);
-
-  if (deadline.getTime() <= now.getTime()) {
-    deadline.setDate(deadline.getDate() + 7);
-  }
-
-  const diff = Math.max(0, deadline.getTime() - now.getTime());
-  const days = Math.floor(diff / 86_400_000);
-  const hours = Math.floor((diff % 86_400_000) / 3_600_000);
-  const minutes = Math.floor((diff % 3_600_000) / 60_000);
-
-  return {
-    label: days > 0 ? `Noch ${days}T ${hours}H` : `Noch ${hours}H ${minutes}M`,
-  };
+function countdownLabel(seconds: number) {
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  if (days > 0) return `${days} ${days === 1 ? "Tag" : "Tage"} ${hours} Std.`;
+  return hours > 0 ? `${hours} Std. ${minutes} Min.` : `${minutes} Min.`;
 }
 
 function remaining(seconds: number | null) {
   if (seconds == null) return "Ablauf unbekannt";
-  if (seconds <= 0) return "läuft ab";
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  return seconds <= 0 ? "läuft ab" : formatDuration(seconds);
 }
 
-function formatKickoff(value: string | null) {
-  if (!value) return "Termin offen";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("de-DE", {
-    weekday: "short",
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function money(value: number | null | undefined) {
-  return value == null ? "—" : moneyFormatter.format(value);
-}
-
-function compactMoney(value: number | null | undefined) {
-  return value == null ? "—" : compactMoneyFormatter.format(value);
-}
-
-function signedMoney(value: number | null | undefined) {
-  if (value == null) return "—";
-  if (value === 0) return "0 €";
-  return `${value > 0 ? "+" : ""}${money(value)}`;
-}
-
-function tone(value: number | null | undefined): "positive" | "negative" | "neutral" {
-  if (value == null || value === 0) return "neutral";
-  return value > 0 ? "positive" : "negative";
+function compactMoney(value: number | null) {
+  return value == null ? NO_VALUE : compactMoneyFormatter.format(value);
 }
 
 function toneClass(value: number | null | undefined) {
-  return `is-${tone(value)}`;
-}
-
-function formatRate(value: number | null | undefined) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const percent = Math.abs(value) <= 1 ? value * 100 : value;
-  return `${percent.toFixed(1)} %`;
-}
-
-function formatTime(value: Date) {
-  return new Intl.DateTimeFormat("de-DE", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(value);
+  return `is-${toneOf(value)}`;
 }

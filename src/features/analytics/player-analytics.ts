@@ -1,3 +1,4 @@
+import { latestMarketValueRefreshDate } from "../../lib/date-only.ts";
 import type { MarketValuePoint, PlayerPerformanceEntry } from "../player-detail/types";
 
 export type MarketDynamicsCode =
@@ -64,8 +65,13 @@ const REASONS: Record<MarketDynamicsCode, string> = {
   UNKNOWN: "Für eine belastbare Dynamik fehlen noch tägliche Marktwert-Schritte.",
 };
 
-export function analyzeMarketDynamics(points: MarketValuePoint[], marketValue: number | null, currentDelta: number | null): MarketDynamics {
-  const steps = dailySteps(points, currentDelta).slice(-8);
+export function analyzeMarketDynamics(
+  points: MarketValuePoint[],
+  marketValue: number | null,
+  currentDelta: number | null,
+  now = new Date(),
+): MarketDynamics {
+  const steps = dailySteps(points, marketValue, currentDelta, now).slice(-8);
   if (steps.length < 2) return dynamicsResult("UNKNOWN", steps, null, null);
 
   const recentCount = Math.min(3, Math.max(1, Math.floor(steps.length / 2)));
@@ -167,12 +173,10 @@ function dynamicsResult(code: MarketDynamicsCode, recentSteps: number[], recentV
   };
 }
 
-function dailySteps(points: MarketValuePoint[], currentDelta: number | null): number[] {
-  // The DB can already contain a snapshot row for today before/around the refresh.
-  // When a live 24h delta is available, that delta is the authoritative step for
-  // the current refresh. Using today's DB point as well would create a synthetic
-  // 0-step (yesterday close -> today's pre-refresh value) and then append the real
-  // currentDelta once more.
+function dailySteps(points: MarketValuePoint[], marketValue: number | null, currentDelta: number | null, now: Date): number[] {
+  // The live 24h delta is the authoritative step for the latest completed refresh.
+  // The stored history usually contains that refresh too, dated today after 22:00
+  // and yesterday before it, so its point must not produce the same step again.
   const byDay = new Map<string, MarketValuePoint>();
   for (const point of points) {
     byDay.set(point.date.slice(0, 10), point);
@@ -180,11 +184,9 @@ function dailySteps(points: MarketValuePoint[], currentDelta: number | null): nu
 
   let sorted = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
 
-  if (currentDelta != null && sorted.length) {
-    const today = localDateKey(new Date());
-    if (sorted[sorted.length - 1]!.date.slice(0, 10) === today) {
-      sorted = sorted.slice(0, -1);
-    }
+  if (currentDelta != null) {
+    const refreshDate = latestMarketValueRefreshDate(now);
+    sorted = sorted.filter((point) => point.date.slice(0, 10) < refreshDate);
   }
 
   const steps: number[] = [];
@@ -195,15 +197,13 @@ function dailySteps(points: MarketValuePoint[], currentDelta: number | null): nu
     steps.push(sorted[i].value - sorted[i - 1].value);
   }
 
-  if (currentDelta != null) steps.push(currentDelta);
+  if (currentDelta != null) {
+    // Shortly after 22:00 the live values can still belong to the previous
+    // refresh. A changed value that equals the last stored one proves that.
+    const alreadyStored = currentDelta !== 0 && sorted[sorted.length - 1]?.value === marketValue;
+    if (!alreadyStored) steps.push(currentDelta);
+  }
   return steps;
-}
-
-function localDateKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 function noiseFloor(marketValue: number | null, steps: number[]) {

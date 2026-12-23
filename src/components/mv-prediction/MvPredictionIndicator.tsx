@@ -1,44 +1,27 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconClockHour10 } from "@tabler/icons-react";
+import { Clock10 } from "lucide-react";
 import type { MvPrediction, MvPredictionQuality } from "../../features/analytics/mv-prediction";
-import { getInwardFloatingPosition } from "../../lib/floating-position";
+import { useFloatingPanel } from "@/hooks/use-floating-panel";
+import { formatCompactCurrency, formatCurrency, formatNumber, formatSignedCompactCurrency, formatSignedCurrency, toneOf } from "@/lib/format";
 import "./mv-prediction-indicator.css";
+
+const CONFIDENCE_LABEL: Record<string, string> = { HOCH: "Sicher", MITTEL: "Eher sicher", UNSICHER: "Unsicher" };
 
 export function MvPredictionIndicator({ prediction, quality, detail = false }: { prediction?: MvPrediction; quality?: MvPredictionQuality; detail?: boolean }) {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const { triggerRef, panelRef, panelStyle } = useFloatingPanel(open);
   const popoverId = useId();
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    const update = () => {
-      const trigger = triggerRef.current?.getBoundingClientRect();
-      const popover = popoverRef.current?.getBoundingClientRect();
-      if (!trigger || !popover) return;
-      setPosition(getInwardFloatingPosition(trigger, popover, { margin: 12, gap: 8 }));
-    };
-    const frame = window.requestAnimationFrame(update);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
-  }, [open]);
-
   if (!prediction || prediction.delta == null) return <span className="mv-prediction-empty">—</span>;
-  const tone = prediction.delta > 0 ? "positive" : prediction.delta < 0 ? "negative" : "neutral";
+  const tone = toneOf(prediction.delta);
   const content = <>
-    <div className="mv-prediction-popover__eyebrow">Nächster 22-Uhr-Refresh</div>
-    <div className={`mv-prediction-popover__headline tone-${tone}`}><IconClockHour10 size={17}/>{formatSignedCurrency(prediction.delta)}</div>
+    {detail ? null : <div className="mv-prediction-popover__eyebrow">Prognose für 22 Uhr</div>}
+    <div className={`mv-prediction-popover__headline tone-${tone}`}><Clock10 size={17}/>{formatSignedCurrency(prediction.delta)}</div>
     {prediction.expectedValue != null ? <div className="mv-prediction-popover__value">Erwarteter MW <strong>{formatCurrency(prediction.expectedValue)}</strong></div> : null}
     {prediction.lowDelta != null && prediction.highDelta != null ? <div className="mv-prediction-popover__range"><span>Erfahrungsbereich</span><strong>{formatSignedCurrency(prediction.lowDelta)} bis {formatSignedCurrency(prediction.highDelta)}</strong></div> : null}
-    <div className="mv-prediction-popover__meta"><span className={`confidence confidence--${prediction.confidence.toLowerCase()}`}>{prediction.confidence}</span><span>n={prediction.sampleCount}</span><span>{prediction.historyDays} Tage Historie</span></div>
-    {quality && quality.evaluatedCount > 0 ? <div className="mv-prediction-popover__quality"><span>Historische Modellgüte</span><strong>{quality.directionHitRate == null ? "—" : `${Math.round(quality.directionHitRate * 100)}% Richtung`} · {quality.mae == null ? "MAE —" : `MAE ${formatCompactCurrency(quality.mae)}`}</strong>{quality.intervalCoverage != null ? <small>Bereich traf {Math.round(quality.intervalCoverage * 100)}% · n={quality.evaluatedCount}</small> : null}</div> : null}
+    <div className="mv-prediction-popover__meta"><span className={`confidence confidence--${prediction.confidence.toLowerCase()}`}>{CONFIDENCE_LABEL[prediction.confidence] ?? prediction.confidence}</span><span>{prediction.sampleCount} Vergleichsfälle</span><span>{prediction.historyDays} Tage Verlauf</span></div>
+    {quality && quality.evaluatedCount > 0 ? <div className="mv-prediction-popover__quality"><span>Bisherige Treffer</span><strong>{quality.directionHitRate == null ? "—" : `${Math.round(quality.directionHitRate * 100)} % richtige Richtung`} · {quality.mae == null ? "Abweichung unbekannt" : `Ø ${formatCompactCurrency(quality.mae)} daneben`}</strong>{quality.intervalCoverage != null ? <small>Wert lag zu {Math.round(quality.intervalCoverage * 100)} % im Erfahrungsbereich · {formatNumber(quality.evaluatedCount)} Prüfungen</small> : null}</div> : null}
   </>;
 
   if (detail) return <div className="mv-prediction-detail">{content}</div>;
@@ -56,13 +39,8 @@ export function MvPredictionIndicator({ prediction, quality, detail = false }: {
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
     >
-      <IconClockHour10 size={16}/><span>{formatSignedCompact(prediction.delta)}</span>
+      <Clock10 size={16}/><span>{formatSignedCompactCurrency(prediction.delta)}</span>
     </button>
-    {open ? createPortal(<div ref={popoverRef} id={popoverId} className="mv-prediction-popover" style={{ left: position.left, top: position.top }} role="dialog" onClick={(event)=>event.stopPropagation()}>{content}</div>, document.body) : null}
+    {open ? createPortal(<div ref={panelRef} id={popoverId} className="mv-prediction-popover" style={panelStyle} role="dialog" onClick={(event)=>event.stopPropagation()}>{content}</div>, document.body) : null}
   </>;
 }
-
-function formatCurrency(value: number) { return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(value); }
-function formatSignedCurrency(value: number) { const sign = value > 0 ? "+" : value < 0 ? "−" : ""; return `${sign}${formatCurrency(Math.abs(value))}`; }
-function formatCompactCurrency(value: number) { const abs=Math.abs(value); if(abs>=1_000_000)return `${(value/1_000_000).toLocaleString("de-DE",{maximumFractionDigits:2})} Mio. €`; if(abs>=1_000)return `${Math.round(value/1_000).toLocaleString("de-DE")} Tsd. €`; return `${Math.round(value).toLocaleString("de-DE")} €`; }
-function formatSignedCompact(value: number) { return `${value>0?"+":value<0?"−":""}${formatCompactCurrency(Math.abs(value))}`; }

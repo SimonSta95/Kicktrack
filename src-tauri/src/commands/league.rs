@@ -1,10 +1,13 @@
 use tauri::State;
 
 use crate::{
-    db::{file_data_url, KickTrackDatabase},
+    db::{file_data_url, KickTrackDatabase, PlayerReference},
     kickbase::{
         error::CommandError,
-        league::{merge_manager_dashboard, parse_league_managers, LeagueOverviewResponse},
+        league::{
+            mark_own_manager, merge_manager_dashboard, parse_league_managers,
+            LeagueOverviewResponse,
+        },
         squad::{parse_squad, SquadResponse},
         validation::api_id,
     },
@@ -55,31 +58,25 @@ pub async fn league_overview(
     // settings/managers and ranking are compact resources and can lag or omit
     // values. Resolve each manager dashboard before touching the DB so stored
     // snapshots are fallback-only, never the source of apparently "fresh" data.
-    for manager in &mut live {
-        let manager_id = match api_id(&manager.id, "Manager-ID") {
-            Ok(manager_id) => manager_id,
-            Err(_) => continue,
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, manager) in live.iter().enumerate() {
+        let Ok(manager_id) = api_id(&manager.id, "Manager-ID") else {
+            continue;
         };
+        let client = state.kickbase.clone();
+        let token = token.clone();
+        let limit = state.player_request_limit.clone();
         let path = format!("/v4/leagues/{league_id}/managers/{manager_id}/dashboard");
-
-        match state.kickbase.get_json(&token, &path).await {
-            Ok(payload) => {
-                merge_manager_dashboard(manager, &payload);
-
-                #[cfg(debug_assertions)]
-                crate::kt_debug!(
-                    "[KickTrack][DEBUG][league:dashboard] manager={} loaded=true",
-                    manager.id
-                );
-            }
-            Err(error) => {
-                #[cfg(debug_assertions)]
-                crate::kt_debug!(
-                    "[KickTrack][DEBUG][league:dashboard] manager={} failed={:?}",
-                    manager.id,
-                    error
-                );
-            }
+        tasks.spawn(async move {
+            let _permit = limit.acquire_owned().await.ok()?;
+            let payload = client.get_json(&token, &path).await.ok()?;
+            Some((index, payload))
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        // A missing dashboard is filled from the stored snapshot below.
+        if let Ok(Some((index, payload))) = result {
+            merge_manager_dashboard(&mut live[index], &payload);
         }
     }
 
@@ -89,8 +86,14 @@ pub async fn league_overview(
         live.len()
     );
 
+    let own_user = state.own_user(&token).await;
     let mut db = KickTrackDatabase::open_default()?;
     let stored = db.league_managers(&league_id)?;
+    mark_own_manager(
+        &mut live,
+        own_user.as_ref(),
+        db.self_manager_id(&league_id)?.as_deref(),
+    );
 
     // The API is context-dependent and may omit some metrics. Preserve live
     // values, but fill missing fields from the latest stored snapshot.
@@ -103,7 +106,6 @@ pub async fn league_overview(
                 .profile_image_path
                 .clone()
                 .or_else(|| previous.profile_image_path.clone());
-            manager.is_self |= previous.is_self;
             manager.team_value = manager.team_value.or(previous.team_value);
             manager.profit = manager.profit.or(previous.profit);
             manager.points = manager.points.or(previous.points);
@@ -156,38 +158,20 @@ pub async fn manager_squad(
         .iter()
         .map(|player| player.id.clone())
         .collect::<Vec<_>>();
-    {
-        let db = KickTrackDatabase::open_default()?;
-        for player in &squad.players {
-            let full_name = player.first_name.as_deref().map(|first| {
-                let first = first.trim();
-                if first.is_empty()
-                    || player
-                        .name
-                        .to_lowercase()
-                        .starts_with(&format!("{} ", first.to_lowercase()))
-                {
-                    player.name.clone()
-                } else {
-                    format!("{first} {}", player.name)
-                }
-            });
-            let position = match &player.position {
-                crate::kickbase::squad::PlayerPosition::Goalkeeper => "TW",
-                crate::kickbase::squad::PlayerPosition::Defender => "ABW",
-                crate::kickbase::squad::PlayerPosition::Midfielder => "MF",
-                crate::kickbase::squad::PlayerPosition::Forward => "ST",
-                crate::kickbase::squad::PlayerPosition::Unknown => "UNKNOWN",
-            };
-            db.upsert_player_reference(
+    let references = squad
+        .players
+        .iter()
+        .map(|player| {
+            PlayerReference::from_live(
                 &player.id,
                 &player.name,
-                full_name.as_deref(),
+                player.first_name.as_deref(),
                 player.team_id.as_deref(),
-                Some(position),
-            )?;
-        }
-    }
+                &player.position,
+            )
+        })
+        .collect::<Vec<_>>();
+    KickTrackDatabase::open_default()?.upsert_player_references(&references)?;
 
     match sync_portraits_for_player_ids(&league_id, &portrait_ids, &state).await {
         Ok(summary) =>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { forceRefreshLeague } from "./api";
+import { errorMessage } from "@/lib/error-message";
 import "./force-update.css";
 
 const LAST_REFRESH_PREFIX = "kicktrack.forceRefresh.";
@@ -37,11 +38,7 @@ export function ForceUpdateButton({
         queryKey: ["league", "manager-squad", leagueId],
       });
 
-      await queryClient.invalidateQueries({
-        queryKey: ["league", "overview", leagueId],
-      });
       await queryClient.invalidateQueries();
-      await queryClient.refetchQueries({ type: "active" });
 
       const now = new Date().toISOString();
       localStorage.setItem(`${LAST_REFRESH_PREFIX}${leagueId}`, now);
@@ -51,13 +48,13 @@ export function ForceUpdateButton({
       window.setTimeout(() => setPhase(null), 1200);
     } catch (cause) {
       setPhase(null);
-      setError(errorMessage(cause));
+      setError(errorMessage(cause, "Die Daten konnten nicht vollständig aktualisiert werden."));
     }
   }
 
   return (
     <div className={`force-update${compact ? " force-update--compact" : ""}`}>
-      <button type="button" className="force-update__button" onClick={run} disabled={Boolean(phase)}>
+      <button type="button" className="page-button is-primary" onClick={run} disabled={Boolean(phase)}>
         <RefreshCw size={16} className={phase && phase !== "Aktualisiert" ? "is-spinning" : ""} />
         {phase ?? "Alle Daten aktualisieren"}
       </button>
@@ -71,12 +68,4 @@ export function lastForceRefresh(leagueId: string) {
   if (!raw) return null;
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function errorMessage(error: unknown) {
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string") return message;
-  }
-  return "Das Force Update konnte nicht vollständig abgeschlossen werden.";
 }

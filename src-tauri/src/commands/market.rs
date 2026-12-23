@@ -5,13 +5,14 @@ use serde_json::json;
 use tauri::State;
 
 use crate::{
-    db::KickTrackDatabase,
+    db::{KickTrackDatabase, PlayerReference},
     kickbase::{
         account::parse_league_context,
         error::CommandError,
         market::{
             parse_market, parse_visible_offers, transfer_offer_count, MarketOffer, MarketResponse,
         },
+        player_fields::separate_first_name,
         squad::parse_squad,
         validation::api_id,
     },
@@ -149,38 +150,20 @@ pub async fn league_market(
         .iter()
         .map(|entry| entry.player_id.clone())
         .collect::<Vec<_>>();
-    {
-        let db = KickTrackDatabase::open_default()?;
-        for entry in &market.entries {
-            let full_name = entry.first_name.as_deref().map(|first| {
-                let first = first.trim();
-                if first.is_empty()
-                    || entry
-                        .name
-                        .to_lowercase()
-                        .starts_with(&format!("{} ", first.to_lowercase()))
-                {
-                    entry.name.clone()
-                } else {
-                    format!("{first} {}", entry.name)
-                }
-            });
-            let position = match &entry.position {
-                crate::kickbase::squad::PlayerPosition::Goalkeeper => "TW",
-                crate::kickbase::squad::PlayerPosition::Defender => "ABW",
-                crate::kickbase::squad::PlayerPosition::Midfielder => "MF",
-                crate::kickbase::squad::PlayerPosition::Forward => "ST",
-                crate::kickbase::squad::PlayerPosition::Unknown => "UNKNOWN",
-            };
-            db.upsert_player_reference(
-                &entry.player_id,
-                &entry.name,
-                full_name.as_deref(),
-                entry.team_id.as_deref(),
-                Some(position),
-            )?;
-        }
-    }
+    let references = market
+        .entries
+        .iter()
+        .map(|player| {
+            PlayerReference::from_live(
+                &player.player_id,
+                &player.name,
+                player.first_name.as_deref(),
+                player.team_id.as_deref(),
+                &player.position,
+            )
+        })
+        .collect::<Vec<_>>();
+    KickTrackDatabase::open_default()?.upsert_player_references(&references)?;
 
     match sync_portraits_for_player_ids(&league_id, &portrait_ids, &state).await {
         Ok(summary) =>
@@ -208,7 +191,7 @@ pub async fn league_market(
     for entry in &mut market.entries {
         let enrichment = db.player_enrichment(&entry.player_id, entry.team_id.as_deref())?;
         if entry.first_name.is_none() {
-            entry.first_name = sanitize_first_name(enrichment.first_name, &entry.name);
+            entry.first_name = separate_first_name(enrichment.first_name, &entry.name);
         }
         entry.club_name = enrichment.club_name;
         entry.portrait_data_url = enrichment.portrait_data_url;
@@ -466,22 +449,6 @@ pub async fn market_accept_kickbase_sell_offer(
     let path = format!("/v4/leagues/{league_id}/market/{player_id}/sell");
     state.kickbase.post_json(&token, &path, None).await?;
     Ok(MarketActionResult { ok: true })
-}
-
-fn sanitize_first_name(first_name: Option<String>, display_name: &str) -> Option<String> {
-    let first = first_name?.trim().to_string();
-    if first.is_empty() {
-        return None;
-    }
-    let display = display_name.trim();
-    if display.eq_ignore_ascii_case(&first)
-        || display
-            .to_lowercase()
-            .starts_with(&format!("{} ", first.to_lowercase()))
-    {
-        return None;
-    }
-    Some(first)
 }
 
 fn validated_offer_action(

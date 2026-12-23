@@ -8,17 +8,17 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 export function Button({ className, variant = "primary", ...props }: ButtonProps) {
   const variants = {
     primary:
-      "bg-[var(--kb-live-red)] text-[var(--kb-black)] hover:brightness-110 focus-visible:ring-[var(--kb-live-red)]",
+      "bg-[var(--kb-live-red)] text-[var(--kb-black)] hover:brightness-110",
     secondary:
-      "bg-[var(--surface-strong)] text-[var(--kb-white)] hover:bg-[var(--surface-hover)] focus-visible:ring-[var(--kb-light-grey)]",
+      "bg-[var(--surface-strong)] text-[var(--kb-white)] hover:bg-[var(--surface-hover)]",
     ghost:
-      "bg-transparent text-[var(--kb-light-grey)] hover:bg-[var(--surface)] hover:text-[var(--kb-white)] focus-visible:ring-[var(--kb-light-grey)]",
+      "bg-transparent text-[var(--kb-light-grey)] hover:bg-[var(--surface)] hover:text-[var(--kb-white)]",
   } as const;
 
   return (
     <button
       className={cn(
-        "inline-flex h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--kb-black)]",
+        "inline-flex h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition disabled:pointer-events-none disabled:opacity-50 ",
         variants[variant],
         className,
       )}

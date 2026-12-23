@@ -1,28 +1,12 @@
-import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePlayerDetail } from "@/features/player-detail/PlayerDetailProvider";
-import "./manager-squad-drawer.css";
 import { ArrowLeft, UsersRound, X } from "lucide-react";
-import { getBundledTeamLogo } from "../../lib/team-assets";
+import { SideDrawer } from "@/components/ui/SideDrawer";
+import { formatCurrency, formatNumber } from "@/lib/format";
+import { POSITION_CODE, POSITION_LABEL } from "@/lib/positions";
+import { getBundledTeamLogo } from "@/lib/team-assets";
 import type { LeagueManager } from "./types";
-import type { SquadPlayer } from "../squad/types";
 import { getManagerSquad } from "./api";
-
-const POSITION_LABEL: Record<SquadPlayer["position"], string> = {
-  GOALKEEPER: "TW",
-  DEFENDER: "ABW",
-  MIDFIELDER: "MF",
-  FORWARD: "ST",
-  UNKNOWN: "—",
-};
-
-const POSITION_ORDER: Record<SquadPlayer["position"], number> = {
-  GOALKEEPER: 1,
-  DEFENDER: 2,
-  MIDFIELDER: 3,
-  FORWARD: 4,
-  UNKNOWN: 5,
-};
 
 export function ManagerSquadDrawer({
   leagueId,
@@ -30,43 +14,24 @@ export function ManagerSquadDrawer({
   onClose,
 }: {
   leagueId: string;
-  manager: LeagueManager | null;
+  manager: LeagueManager;
   onClose: () => void;
 }) {
   const { openPlayerDetail } = usePlayerDetail();
   const query = useQuery({
-    queryKey: ["league", "manager-squad", leagueId, manager?.id],
-    queryFn: () => getManagerSquad(leagueId, manager!.id),
-    enabled: Boolean(manager),
+    queryKey: ["league", "manager-squad", leagueId, manager.id],
+    queryFn: () => getManagerSquad(leagueId, manager.id),
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
 
-  useEffect(() => {
-    if (!manager) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [manager, onClose]);
-
-  if (!manager) return null;
-
   const players = [...(query.data?.players ?? [])].sort(
-    (a, b) => POSITION_ORDER[a.position] - POSITION_ORDER[b.position] || a.name.localeCompare(b.name, "de"),
+    (a, b) => POSITION_CODE[a.position] - POSITION_CODE[b.position] || a.name.localeCompare(b.name, "de"),
   );
 
   return (
-    <div className="manager-drawer-layer" role="presentation" onMouseDown={onClose}>
-      <aside
-        className="manager-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Kader von ${manager.name}`}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+    <SideDrawer label={`Kader von ${manager.name}`} className="manager-drawer" onClose={onClose}>
         <header className="manager-drawer__header">
           <div className="manager-drawer__identity">
             <span className="manager-drawer__avatar">{manager.name.slice(0, 1).toUpperCase()}</span>
@@ -82,7 +47,7 @@ export function ManagerSquadDrawer({
 
         <div className="manager-drawer__meta">
           <span><strong>{manager.place ?? "—"}</strong> Rang</span>
-          <span><strong>{manager.points == null ? "—" : formatNumber(manager.points)}</strong> Punkte</span>
+          <span><strong>{formatNumber(manager.points)}</strong> Punkte</span>
           <span><strong>{players.length || "—"}</strong> Spieler</span>
         </div>
 
@@ -123,10 +88,10 @@ export function ManagerSquadDrawer({
                       {POSITION_LABEL[player.position]}
                     </span>
                     <span className="manager-squad-row__value">
-                      {player.marketValue == null ? "—" : formatCurrency(player.marketValue)}
+                      {formatCurrency(player.marketValue)}
                     </span>
                     <span className="manager-squad-row__points">
-                      {player.pointsTotal == null ? "—" : formatNumber(player.pointsTotal)} Pkt.
+                      {formatNumber(player.pointsTotal)} Pkt.
                     </span>
                   </button>
                 );
@@ -138,19 +103,6 @@ export function ManagerSquadDrawer({
         <footer className="manager-drawer__footer">
           <ArrowLeft size={14} /> Esc oder außerhalb klicken zum Schließen
         </footer>
-      </aside>
-    </div>
+      </SideDrawer>
   );
-}
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function formatNumber(value: number) {
-  return new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 }).format(value);
 }

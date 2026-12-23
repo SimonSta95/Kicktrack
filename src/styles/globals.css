@@ -1,70 +1,5 @@
 @import "tailwindcss";
 
-@font-face {
-  font-family: "KB Pitch";
-  src: url("../assets/fonts/KBPitch-Still.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Pitch Run";
-  src: url("../assets/fonts/KBPitch-Run.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Pitch Sprint";
-  src: url("../assets/fonts/KBPitch-Sprint.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Volksans";
-  src: url("../assets/fonts/KB_volksans_Light.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 300;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Volksans";
-  src: url("../assets/fonts/KB_volksans_Regular.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Volksans";
-  src: url("../assets/fonts/KB_volksans_SemiBold.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Volksans";
-  src: url("../assets/fonts/KB_volksans_Bold.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "KB Volksans";
-  src: url("../assets/fonts/KB_volksans_Black.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 900;
-  font-display: swap;
-}
-
-
 :root {
   font-family: var(--font-ui);
   color: var(--kb-white);
@@ -77,7 +12,7 @@
   --kb-live-red: #ff4600;
   --kb-white: #dee4ec;
   --kb-dark-grey: #474b4e;
-  --kb-grey: #7e8187;
+  --kb-grey: #8f949b;
   --kb-light-grey: #a8adb4;
 
   --surface-subtle: #17191d;
@@ -86,8 +21,14 @@
   --surface-hover: #2d3137;
   --border: #30343a;
   --border-strong: #474b4e;
-  --danger: #ff5b5b;
-  --positive: #42c77a;
+  --foreground: var(--kb-white);
+  --muted-foreground: var(--kb-light-grey);
+  --kb-live: #ff5c1f;
+  --danger: #ff6b61;
+  --positive: #63cf83;
+  --negative: #ff6b61;
+  --warning: #f1c84b;
+  --info: #77a9ff;
   --focus-ring: rgba(255, 70, 0, 0.28);
   --danger-border: rgba(255, 91, 91, 0.4);
   --danger-surface: rgba(255, 91, 91, 0.1);
@@ -189,4 +130,41 @@ input[type="password"]::-ms-clear {
   pointer-events: none;
   position: absolute;
   right: 0;
+}
+
+/* Value direction. Wins over the colour of the surrounding component. */
+.tone-positive, .is-positive { color: var(--positive) !important; }
+.tone-negative, .is-negative { color: var(--negative) !important; }
+.tone-warning { color: var(--warning) !important; }
+
+/* Keyboard focus is always visible; wrapped inputs show it on their frame. */
+:focus-visible {
+  outline: 2px solid var(--kb-live);
+  outline-offset: 2px;
+}
+
+[role="dialog"]:focus,
+label > input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible {
+  outline: none;
+}
+
+label:has(> input:not([type="checkbox"], [type="radio"], [type="range"]):focus-visible) {
+  outline: 2px solid var(--kb-live);
+  outline-offset: 1px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(168, 173, 180, 0.34) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

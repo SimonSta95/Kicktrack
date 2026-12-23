@@ -2,19 +2,27 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::kickbase::{error::CommandError, league::LeagueManager};
+use crate::kickbase::{error::CommandError, league::LeagueManager, squad::PlayerPosition};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+
+static MIGRATED: AtomicBool = AtomicBool::new(false);
 
 const DB_FILE_NAME: &str = "kicktrack.db";
 const APP_DIR_NAME: &str = "KickTrack";
 
 mod migrations;
 mod portraits;
+mod predictions;
 mod transfers;
+mod watchlist;
+
+pub use predictions::ChangeHistory;
+pub use watchlist::{WatchAlert, WatchAlertDraft, WatchState};
 
 #[derive(Debug, Clone)]
 pub struct PlayerEnrichment {
@@ -73,6 +81,57 @@ pub struct TransferEventRow {
     pub transferred_at: String,
 }
 
+/// Live player data that keeps the local reference table current.
+#[derive(Debug, Clone)]
+pub struct PlayerReference {
+    pub player_id: String,
+    pub display_name: String,
+    pub full_name: Option<String>,
+    pub team_id: Option<String>,
+    pub position: Option<&'static str>,
+}
+
+/// Locally stored master data of a player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPlayer {
+    pub display_name: String,
+    pub team_id: Option<String>,
+    /// Kickbase position code, 1 (goalkeeper) to 4 (forward).
+    pub position: Option<i64>,
+}
+
+impl PlayerReference {
+    pub fn from_live(
+        player_id: &str,
+        name: &str,
+        first_name: Option<&str>,
+        team_id: Option<&str>,
+        position: &PlayerPosition,
+    ) -> Self {
+        let full_name = first_name.map(str::trim).map(|first| {
+            let prefix = format!("{} ", first.to_lowercase());
+            if first.is_empty() || name.to_lowercase().starts_with(&prefix) {
+                name.to_owned()
+            } else {
+                format!("{first} {name}")
+            }
+        });
+        Self {
+            player_id: player_id.to_owned(),
+            display_name: name.to_owned(),
+            full_name,
+            team_id: team_id.map(str::to_owned),
+            position: Some(match position {
+                PlayerPosition::Goalkeeper => "TW",
+                PlayerPosition::Defender => "ABW",
+                PlayerPosition::Midfielder => "MF",
+                PlayerPosition::Forward => "ST",
+                PlayerPosition::Unknown => "UNKNOWN",
+            }),
+        }
+    }
+}
+
 pub struct KickTrackDatabase {
     conn: Connection,
     app_dir: PathBuf,
@@ -100,7 +159,12 @@ impl KickTrackDatabase {
             .map_err(|_| CommandError::internal("SQLite konnte nicht initialisiert werden."))?;
 
         let mut db = Self { conn, app_dir };
-        db.run_migrations()?;
+        // The database is opened for almost every command. Checking the schema once
+        // per app start is enough because only this process migrates it.
+        if !MIGRATED.load(Ordering::Acquire) {
+            db.run_migrations()?;
+            MIGRATED.store(true, Ordering::Release);
+        }
         Ok(db)
     }
 
@@ -146,9 +210,21 @@ impl KickTrackDatabase {
             .transaction()
             .map_err(|_| CommandError::internal("Liga-Daten konnten nicht gespeichert werden."))?;
 
+        // Every caller resolves the signed-in manager first, so the batch is
+        // authoritative and an older account must not keep its flag.
+        if !managers.is_empty() {
+            tx.execute(
+                "UPDATE vnext_managers SET is_self = 0 WHERE league_id = ?1",
+                [league_id],
+            )
+            .map_err(|_| {
+                CommandError::internal("Liga-Manager konnten nicht gespeichert werden.")
+            })?;
+        }
+
         for manager in managers {
             tx.execute(
-                "INSERT INTO vnext_managers (league_id, id, name, profile_image_remote_path, is_self, updated_at)\n                 VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))\n                 ON CONFLICT(league_id, id) DO UPDATE SET\n                   name = excluded.name,\n                   profile_image_remote_path = COALESCE(excluded.profile_image_remote_path, vnext_managers.profile_image_remote_path),\n                   is_self = MAX(vnext_managers.is_self, excluded.is_self),\n                   updated_at = datetime('now')",
+                "INSERT INTO vnext_managers (league_id, id, name, profile_image_remote_path, is_self, updated_at)\n                 VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))\n                 ON CONFLICT(league_id, id) DO UPDATE SET\n                   name = excluded.name,\n                   profile_image_remote_path = COALESCE(excluded.profile_image_remote_path, vnext_managers.profile_image_remote_path),\n                   is_self = excluded.is_self,\n                   updated_at = datetime('now')",
                 params![league_id, manager.id, manager.name, manager.profile_image_path, if manager.is_self { 1 } else { 0 }],
             ).map_err(|_| CommandError::internal("Liga-Manager konnten nicht gespeichert werden."))?;
 
@@ -312,7 +388,9 @@ impl KickTrackDatabase {
             )
             .map(|value| value != 0)
             .map_err(|_| {
-                CommandError::internal("Die Aktualität der Marktwert-Historie konnte nicht geprüft werden.")
+                CommandError::internal(
+                    "Die Aktualität der Marktwert-Historie konnte nicht geprüft werden.",
+                )
             })
     }
 
@@ -321,14 +399,27 @@ impl KickTrackDatabase {
         player_id: &str,
         points: &[(String, i64)],
     ) -> Result<(), CommandError> {
-        if points.is_empty() || !self.table_exists("market_values")? {
+        self.save_remote_market_value_histories(&[(player_id.to_owned(), points.to_vec())])
+    }
+
+    /// Saves the histories of several players in a single transaction.
+    pub fn save_remote_market_value_histories(
+        &mut self,
+        histories: &[(String, Vec<(String, i64)>)],
+    ) -> Result<(), CommandError> {
+        if histories.iter().all(|(_, points)| points.is_empty())
+            || !self.table_exists("market_values")?
+        {
             return Ok(());
         }
         let tx = self
             .conn
             .transaction()
             .map_err(|_| CommandError::internal("MW-Historie konnte nicht gespeichert werden."))?;
-        for (date, value) in points {
+        let rows = histories
+            .iter()
+            .flat_map(|(id, points)| points.iter().map(move |(date, value)| (id, date, value)));
+        for (player_id, date, value) in rows {
             if *value <= 0 {
                 continue;
             }
@@ -423,6 +514,16 @@ impl KickTrackDatabase {
             return Ok(0);
         }
 
+        self.write_completed_market_values(snapshots)
+    }
+
+    /// Stores today's completed values, one row per player and day. This must not
+    /// rely on a unique (player_id, snapshot_date) index: only databases from the
+    /// legacy app have one. Rows from Kickbase's own history win.
+    fn write_completed_market_values(
+        &mut self,
+        snapshots: &[(String, i64)],
+    ) -> Result<usize, CommandError> {
         let tx = self.conn.transaction().map_err(|_| {
             CommandError::internal("MW-Snapshots konnten nicht vorbereitet werden.")
         })?;
@@ -433,16 +534,29 @@ impl KickTrackDatabase {
                 continue;
             }
 
-            tx.execute(
-                "INSERT INTO market_values
-                   (player_id, value, recorded_at, snapshot_date, source)
-                 VALUES (?1, ?2, datetime('now','localtime'), date('now','localtime'), 'force_refresh')
-                 ON CONFLICT(player_id, snapshot_date) DO UPDATE SET
-                   value = excluded.value,
-                   recorded_at = excluded.recorded_at,
-                   source = excluded.source",
-                params![player_id, value],
-            )
+            let changed = tx
+                .execute(
+                    "UPDATE market_values
+                     SET value = ?2, recorded_at = datetime('now','localtime'), source = 'force_refresh'
+                     WHERE player_id = ?1 AND snapshot_date = date('now','localtime')
+                       AND source IS NOT 'kickbase_history'",
+                    params![player_id, value],
+                )
+                .and_then(|updated| {
+                    if updated > 0 {
+                        return Ok(updated);
+                    }
+                    tx.execute(
+                        "INSERT INTO market_values
+                           (player_id, value, recorded_at, snapshot_date, source)
+                         SELECT ?1, ?2, datetime('now','localtime'), date('now','localtime'), 'force_refresh'
+                         WHERE NOT EXISTS (
+                           SELECT 1 FROM market_values
+                           WHERE player_id = ?1 AND snapshot_date = date('now','localtime')
+                         )",
+                        params![player_id, value],
+                    )
+                })
             .map_err(|error| {
                 #[cfg(debug_assertions)]
                 crate::kt_debug!(
@@ -451,7 +565,7 @@ impl KickTrackDatabase {
                 );
                 CommandError::internal("MW-Snapshot konnte nicht gespeichert werden.")
             })?;
-            written += 1;
+            written += changed;
         }
 
         tx.commit().map_err(|_| {
@@ -539,14 +653,47 @@ fn mime_for_path(path: &Path) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn memory_database() -> KickTrackDatabase {
+    pub(crate) fn memory_database() -> KickTrackDatabase {
         KickTrackDatabase {
             conn: Connection::open_in_memory().expect("in-memory database"),
             app_dir: PathBuf::new(),
         }
+    }
+
+    /// Empty database with the current schema.
+    pub(crate) fn migrated() -> KickTrackDatabase {
+        let mut db = memory_database();
+        db.run_migrations().expect("migrations");
+        db
+    }
+
+    impl KickTrackDatabase {
+        pub(crate) fn connection(&self) -> &Connection {
+            &self.conn
+        }
+    }
+
+    #[test]
+    fn stored_players_come_back_with_their_kickbase_position() {
+        let mut db = migrated();
+        db.upsert_player_references(&[PlayerReference::from_live(
+            "173",
+            "Tah",
+            None,
+            Some("2"),
+            &PlayerPosition::Defender,
+        )])
+        .expect("reference");
+        let expected = StoredPlayer {
+            display_name: "Tah".to_owned(),
+            team_id: Some("2".to_owned()),
+            position: Some(2),
+        };
+        assert_eq!(db.stored_player("173").expect("lookup"), Some(expected));
+        assert_eq!(db.stored_player("404").expect("lookup"), None);
     }
 
     #[test]
@@ -569,7 +716,10 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("migration version");
-        assert_eq!(version, 6);
+        assert_eq!(version, 8);
+        assert!(db
+            .table_exists("vnext_market_value_predictions")
+            .expect("prediction lookup"));
     }
 
     #[test]
@@ -599,6 +749,156 @@ mod tests {
         assert_eq!(
             (count, value, source.as_str()),
             (1, 125, "kickbase_history")
+        );
+    }
+
+    #[test]
+    fn player_references_are_saved_as_one_batch() {
+        let mut db = memory_database();
+        db.run_migrations().expect("migrations");
+        let player = |id: &str, name: &str| {
+            PlayerReference::from_live(id, name, Some("Max"), Some("7"), &PlayerPosition::Forward)
+        };
+        db.upsert_player_references(&[
+            player("1", "Muster"),
+            player("2", "Max Muster"),
+            player("", "X"),
+        ])
+        .expect("batch");
+        let names = db
+            .conn
+            .prepare("SELECT full_name FROM vnext_players ORDER BY id")
+            .expect("query")
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("rows")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("names");
+        assert_eq!(names, ["Max Muster", "Max Muster"]);
+    }
+
+    #[test]
+    fn watchlist_stores_state_and_alerts() {
+        let mut db = memory_database();
+        db.run_migrations().expect("migrations");
+        db.add_watched_player("l", "1", "Muster").expect("add");
+        db.add_watched_player("l", "1", "Muster")
+            .expect("add twice");
+        assert_eq!(db.watched_players("l").expect("players").len(), 1);
+
+        let observations = [("1".to_string(), 7), ("removed".to_string(), 8)];
+        let evaluate = |previous: &WatchState, value: &i64| {
+            let next = WatchState {
+                observed: true,
+                market_value: Some(*value),
+                ..WatchState::default()
+            };
+            let changed = previous.market_value != next.market_value;
+            let alert = WatchAlertDraft {
+                kind: "VALUE",
+                message: "neu".into(),
+            };
+            (next, if changed { vec![alert] } else { Vec::new() })
+        };
+        let created = |db: &mut KickTrackDatabase| {
+            db.apply_watch_observations("l", &observations, 5, evaluate)
+                .expect("apply")
+        };
+        assert_eq!(created(&mut db), 1);
+        assert_eq!(created(&mut db), 0, "the same data is not reported twice");
+
+        let alerts = db.watch_alerts("l").expect("alerts");
+        assert_eq!((alerts.len(), alerts[0].read), (1, false));
+        db.mark_watch_alerts_read("l", alerts[0].id).expect("read");
+        assert!(db.watch_alerts("l").expect("alerts")[0].read);
+
+        db.remove_watched_player("l", "1").expect("remove");
+        assert!(db.watched_players("l").expect("players").is_empty());
+        assert!(db.watch_alerts("l").expect("alerts").is_empty());
+    }
+
+    #[test]
+    fn completed_values_are_written_once_per_day_without_a_legacy_index() {
+        let mut db = memory_database();
+        db.run_migrations().expect("migrations");
+        db.conn
+            .execute(
+                "INSERT INTO market_values(player_id,value,recorded_at,snapshot_date,source)
+                 VALUES('history',100,date('now','localtime') || ' 22:00:00',date('now','localtime'),'kickbase_history')",
+                [],
+            )
+            .expect("authoritative row");
+
+        let written = db
+            .write_completed_market_values(&[("p1".into(), 10), ("history".into(), 999)])
+            .expect("first refresh");
+        assert_eq!(written, 1);
+        db.write_completed_market_values(&[("p1".into(), 20)])
+            .expect("second refresh");
+
+        let rows = db
+            .conn
+            .prepare("SELECT player_id, value FROM market_values ORDER BY player_id")
+            .expect("query")
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .expect("rows")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("values");
+        assert_eq!(rows, [("history".to_string(), 100), ("p1".to_string(), 20)]);
+    }
+
+    #[test]
+    fn identifying_the_own_manager_replaces_an_older_flag() {
+        let mut db = memory_database();
+        db.run_migrations().expect("migrations");
+        let managers = |own: &str| {
+            let mut managers = crate::kickbase::league::parse_league_managers(
+                &serde_json::json!([{"i": "1"}, {"i": "2"}]),
+                &serde_json::Value::Null,
+            );
+            crate::kickbase::league::mark_own_manager(&mut managers, None, Some(own));
+            managers
+        };
+
+        db.upsert_league_managers("l", &managers("1"))
+            .expect("first");
+        db.upsert_league_managers("l", &managers("2"))
+            .expect("second");
+        assert_eq!(db.self_manager_id("l").expect("own").as_deref(), Some("2"));
+        db.upsert_league_managers("l", &managers("unknown"))
+            .expect("unidentified");
+        assert_eq!(db.self_manager_id("l").expect("own"), None);
+    }
+
+    #[test]
+    fn start_value_is_the_last_value_before_the_transfer_history() {
+        let mut db = memory_database();
+        db.run_migrations().expect("migrations");
+        db.save_remote_market_value_history(
+            "p1",
+            &[
+                ("2025-08-16".into(), 1),
+                ("2026-08-06".into(), 50),
+                ("2026-08-07".into(), 60),
+            ],
+        )
+        .expect("history");
+
+        assert_eq!(
+            db.market_value_before("p1", "2026-08-07T10:38:35Z")
+                .expect("value"),
+            Some(("2026-08-06".to_string(), 50))
+        );
+        assert_eq!(
+            db.market_value_before("p1", "2026-08-30T10:00:00Z")
+                .expect("stale"),
+            None
+        );
+        assert_eq!(
+            db.market_value_before("p1", "2025-08-01T10:00:00Z")
+                .expect("none"),
+            None
         );
     }
 

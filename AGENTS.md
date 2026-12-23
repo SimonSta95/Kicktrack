@@ -9,6 +9,10 @@ This file extends the global engineering rules for this repository.
 - Persistence: local SQLite managed by `src-tauri/src/db/`.
 - External data: the unofficial Kickbase API and FotMob portrait assets.
 
+Use the shared building blocks instead of new copies: `src/lib/format.ts` for numbers and dates, `src/components/ui/` for page headers, metric strips, filters, euro inputs, tables, drawers and page states, the colour tokens in `src/styles/globals.css`, and `src-tauri/src/kickbase/json.rs` for reading API fields. All SQL belongs in `src-tauri/src/db/`.
+
+Kickbase fonts, the Kickbase logo and club logos are not part of the repository. They live only in the ignored folders listed in `src/assets/branding/README.md`; the app must build and stay usable without them.
+
 Keep UI, application commands, Kickbase transport/parsing, and persistence responsibilities separate. Tauri commands are the trusted boundary: validate input and enforce write preconditions there even when the UI performs the same checks.
 
 ## Required checks
@@ -36,6 +40,7 @@ The repository contains older Rust formatting that is not yet globally normalize
 - Do not log tokens, passwords, complete private payloads, or personal data.
 - Persist credentials only in the operating-system credential store and only after explicit opt-in. Logout must remove persisted session and credentials.
 - Never retry a state-changing Kickbase request automatically. A renewed token may be obtained before a write, but the write itself must execute at most once.
+- Never reuse a token that Kickbase has refused. Login and logout must hold the session lock (`AppState::lock_session_changes`) so a running renewal cannot restore removed credentials.
 - Use bounded concurrency and batch commands for per-player network data; avoid request-per-table-row behavior.
 - Keep all local calendar-day calculations explicit. KickTrack's product timezone is `Europe/Berlin`; SQLite timestamps and date-only values must not be compared through implicit browser timezone parsing.
 - SQLite migrations are append-only and idempotent. Every table required by a fresh install must be created by migrations. Never delete or rewrite a user's AppData database during development or tests.

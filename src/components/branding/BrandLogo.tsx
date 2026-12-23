@@ -7,7 +7,7 @@ export function BrandLogo() {
 
   if (logoMissing) {
     return (
-      <div className="font-display text-[1.45rem] font-black uppercase tracking-[-0.04em] text-[var(--kb-white)]">
+      <div className="brand-logo-text font-display text-[1.45rem] font-black uppercase tracking-[-0.04em] text-[var(--kb-white)]">
         KickTrack
       </div>
     );

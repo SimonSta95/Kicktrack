@@ -18,6 +18,9 @@ export function LoginPage() {
   const loginMutation = useMutation({
     mutationFn: () => login(email.trim(), password, remember),
     onSuccess: (session) => {
+      // An expired session redirects here without logout, so drop cached data
+      // that could belong to a different account.
+      queryClient.removeQueries();
       queryClient.setQueryData(["auth", "session"], session);
       navigate("/", { replace: true });
     },

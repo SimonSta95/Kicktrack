@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleDollarSign, Store, Trash2, X, XCircle } from "lucide-react";
 import { getBundledTeamLogo } from "@/lib/team-assets";
-import { getLeagueSquad } from "@/features/squad/api";
 import type { SquadPlayer } from "@/features/squad/types";
+import { EuroInput } from "@/components/ui/EuroInput";
+import { SideDrawer } from "@/components/ui/SideDrawer";
+import { useSquadQuery } from "@/hooks/use-league-data";
+import { formatEuroInput, parseEuroInput } from "@/lib/euro-input";
+import { formatCurrency, formatSignedCurrency } from "@/lib/format";
+import { fullPlayerName } from "@/lib/player-name";
 import { PositionBadge } from "@/components/position-badge/PositionBadge";
+import { marketActionError } from "./action-error";
 import {
   acceptKickbaseSellOffer,
   acceptMarketOffer,
@@ -13,6 +19,7 @@ import {
   unlistMarketPlayer,
 } from "./api";
 import type { MarketEntry, MarketOffer } from "./types";
+import "./market-drawers.css";
 
 type Props = {
   entries: MarketEntry[];
@@ -24,7 +31,7 @@ type Props = {
 
 export function MarketSalesDrawer({ entries, leagueId, initialPlayerId, onClose, onChanged }: Props) {
   const queryClient = useQueryClient();
-  const squadQuery = useQuery({ queryKey: ["squad", leagueId], queryFn: () => getLeagueSquad(leagueId) });
+  const squadQuery = useSquadQuery(leagueId);
   const listingByPlayerId = useMemo(() => new Map(entries.map((entry) => [entry.playerId, entry])), [entries]);
   const [selectedId, setSelectedId] = useState<string | null>(initialPlayerId);
 
@@ -38,12 +45,6 @@ export function MarketSalesDrawer({ entries, leagueId, initialPlayerId, onClose,
     setSelectedId(firstListed?.id ?? squadQuery.data.players[0]?.id ?? null);
   }, [listingByPlayerId, selectedId, squadQuery.data]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const selectedPlayer = squadQuery.data?.players.find((player) => player.id === selectedId) ?? null;
   const selectedListing = selectedPlayer ? listingByPlayerId.get(selectedPlayer.id) ?? null : null;
   const listedCount = squadQuery.data?.players.filter((player) => listingByPlayerId.has(player.id)).length ?? 0;
@@ -54,8 +55,7 @@ export function MarketSalesDrawer({ entries, leagueId, initialPlayerId, onClose,
   };
 
   return (
-    <div className="market-sales-layer" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
-      <aside className="market-sales-drawer" role="dialog" aria-modal="true" aria-label="Meine Verkäufe">
+    <SideDrawer label="Meine Verkäufe" className="market-sales-drawer" onClose={onClose}>
         <header className="market-sales-drawer__header">
           <div>
             <span className="market-sales-drawer__eyebrow">TRANSFERMARKT</span>
@@ -89,8 +89,7 @@ export function MarketSalesDrawer({ entries, leagueId, initialPlayerId, onClose,
             )}
           </div>
         </div>
-      </aside>
-    </div>
+      </SideDrawer>
   );
 }
 
@@ -112,7 +111,7 @@ function SalePlayerRow({ player, listing, active, onClick }: { player: SquadPlay
 }
 
 function SaleEditor({ player, listing, leagueId, refreshAll }: { player: SquadPlayer; listing: MarketEntry | null; leagueId: string; refreshAll: () => Promise<void> }) {
-  const [priceText, setPriceText] = useState(() => String(listing?.price ?? player.marketValue ?? ""));
+  const [priceText, setPriceText] = useState(() => formatEuroInput(listing?.price ?? player.marketValue));
   const [message, setMessage] = useState<string | null>(null);
   const [confirmOffer, setConfirmOffer] = useState<string | null>(null);
   const price = parseEuroInput(priceText);
@@ -121,24 +120,24 @@ function SaleEditor({ player, listing, leagueId, refreshAll }: { player: SquadPl
   const listMutation = useMutation({
     mutationFn: () => listMarketPlayer(leagueId, player.id, price!),
     onSuccess: async () => { setMessage(listing ? "Verkaufspreis aktualisiert." : "Spieler auf den Markt gestellt."); await refreshAll(); },
-    onError: (error) => setMessage(errorMessage(error)),
+    onError: (error) => setMessage(marketActionError(error)),
   });
   const unlistMutation = useMutation({
     mutationFn: () => unlistMarketPlayer(leagueId, player.id),
     onSuccess: async () => { setMessage("Spieler vom Markt genommen."); await refreshAll(); },
-    onError: (error) => setMessage(errorMessage(error)),
+    onError: (error) => setMessage(marketActionError(error)),
   });
   const acceptMutation = useMutation({
     mutationFn: (offer: MarketOffer) => offer.isKickbase
       ? acceptKickbaseSellOffer(leagueId, player.id)
       : acceptMarketOffer(leagueId, player.id, offer.id!),
     onSuccess: async () => { setMessage("Angebot angenommen."); setConfirmOffer(null); await refreshAll(); },
-    onError: (error) => setMessage(errorMessage(error)),
+    onError: (error) => setMessage(marketActionError(error)),
   });
   const declineMutation = useMutation({
     mutationFn: (offer: MarketOffer) => declineMarketOffer(leagueId, player.id, offer.id!),
     onSuccess: async () => { setMessage("Angebot abgelehnt."); await refreshAll(); },
-    onError: (error) => setMessage(errorMessage(error)),
+    onError: (error) => setMessage(marketActionError(error)),
   });
 
   const busy = listMutation.isPending || unlistMutation.isPending || acceptMutation.isPending || declineMutation.isPending;
@@ -149,22 +148,22 @@ function SaleEditor({ player, listing, leagueId, refreshAll }: { player: SquadPl
       <div className="market-sale-editor__player">
         <span className="market-sale-editor__portrait">{player.portraitDataUrl ? <img src={player.portraitDataUrl} alt=""/> : player.name.slice(0, 1)}</span>
         <div>
-          <div className="market-sale-editor__name">{logo ? <img src={logo} alt="" aria-hidden/> : null}<strong>{displayPlayerName(player.firstName, player.name)}</strong></div>
+          <div className="market-sale-editor__name">{logo ? <img src={logo} alt="" aria-hidden/> : null}<strong>{fullPlayerName(player.name, player.firstName)}</strong></div>
           <span>{player.marketValue == null ? "Marktwert unbekannt" : `Marktwert ${formatCurrency(player.marketValue)}`}</span>
         </div>
       </div>
 
       <section className="market-sale-card">
-        <div className="market-sale-card__title"><Store size={16}/><div><strong>{listing ? "Verkauf verwalten" : "Auf den Markt stellen"}</strong><span>{listing ? "Preis ändern oder Listing entfernen" : "Lege deinen Verkaufspreis fest"}</span></div></div>
+        <div className="market-sale-card__title"><Store size={16}/><div><strong>{listing ? "Verkauf verwalten" : "Auf den Markt stellen"}</strong><span>{listing ? "Preis ändern oder vom Markt nehmen" : "Lege deinen Verkaufspreis fest"}</span></div></div>
         <label className="market-sale-price">
           <span>Verkaufspreis</span>
-          <div><input inputMode="numeric" value={priceText} onChange={(event) => { setPriceText(event.target.value); setMessage(null); }}/><span>€</span></div>
+          <div><EuroInput value={priceText} onValueChange={(value) => { setPriceText(value); setMessage(null); }}/><span>€</span></div>
         </label>
-        <div className="market-sale-actions" style={{ display: "grid", gridTemplateColumns: listing ? "1fr 1fr" : "1fr", gap: 10, marginTop: 14, minHeight: 42, visibility: "visible", opacity: 1 }}>
-          {listing ? <button type="button" className="market-sale-remove" disabled={busy} onClick={() => unlistMutation.mutate()} style={{ minHeight: 42, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 6 }}><Trash2 size={15}/> Vom Markt nehmen</button> : null}
-          <button type="button" disabled={busy || price == null || price <= 0} onClick={() => listMutation.mutate()} style={{ minHeight: 42, width: "100%", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "0 12px", border: "1px solid #ff4600", borderRadius: 6, background: "#ff4600", color: "#111214", font: "inherit", fontSize: 11, fontWeight: 800, opacity: busy || price == null || price <= 0 ? 0.45 : 1, cursor: busy || price == null || price <= 0 ? "not-allowed" : "pointer", visibility: "visible" }}><Store size={15}/>{listMutation.isPending ? "Wird gesendet …" : listing ? "Preis aktualisieren" : "Auf Markt stellen"}</button>
+        <div className={`market-sale-actions${listing ? " has-two" : ""}`}>
+          {listing ? <button type="button" className="market-sale-remove" disabled={busy} onClick={() => unlistMutation.mutate()}><Trash2 size={15}/> Vom Markt nehmen</button> : null}
+          <button type="button" className="market-primary-button" disabled={busy || price == null || price <= 0} onClick={() => listMutation.mutate()}><Store size={15}/>{listMutation.isPending ? "Wird gesendet …" : listing ? "Preis aktualisieren" : "Auf Markt stellen"}</button>
         </div>
-        {player.marketValue != null ? <button type="button" className="market-sale-mv-shortcut" onClick={() => setPriceText(String(player.marketValue))}>Marktwert · {formatCurrency(player.marketValue)}</button> : null}
+        {player.marketValue != null ? <button type="button" className="market-sale-mv-shortcut" onClick={() => setPriceText(formatEuroInput(player.marketValue))}>Marktwert · {formatCurrency(player.marketValue)}</button> : null}
       </section>
 
       {listing ? (
@@ -179,7 +178,7 @@ function SaleEditor({ player, listing, leagueId, refreshAll }: { player: SquadPl
               <div className="market-sale-offer" key={key}>
                 <div className="market-sale-offer__main">
                   <span className={`market-sale-offer__avatar${offer.isKickbase ? " is-kickbase" : ""}`}>{offer.isKickbase ? "K" : (offer.userName ?? "M").slice(0, 1).toUpperCase()}</span>
-                  <div><strong>{offer.isKickbase ? "Kickbase" : offer.userName ?? "Manager"}</strong><span>{offer.price == null ? "Preis nicht lesbar" : formatCurrency(offer.price)}{offer.price != null && player.marketValue != null ? ` · ${formatDelta(offer.price - player.marketValue)} zum MW` : ""}</span></div>
+                  <div><strong>{offer.isKickbase ? "Kickbase" : offer.userName ?? "Manager"}</strong><span>{offer.price == null ? "Preis nicht lesbar" : formatCurrency(offer.price)}{offer.price != null && player.marketValue != null ? ` · ${formatSignedCurrency(offer.price - player.marketValue)} zum MW` : ""}</span></div>
                 </div>
                 <div className="market-sale-offer__actions">
                   {canDecline ? <button type="button" className="market-offer-decline" disabled={busy} onClick={() => declineMutation.mutate(offer)}><XCircle size={14}/> Ablehnen</button> : null}
@@ -195,42 +194,4 @@ function SaleEditor({ player, listing, leagueId, refreshAll }: { player: SquadPl
       {message ? <p className={`market-sale-message${listMutation.isError || unlistMutation.isError || acceptMutation.isError || declineMutation.isError ? " is-error" : ""}`}>{message}</p> : null}
     </div>
   );
-}
-
-function parseEuroInput(value: string) {
-  const normalized = value.replace(/[^0-9]/g, "");
-  if (!normalized) return null;
-  const number = Number(normalized);
-  return Number.isSafeInteger(number) ? number : null;
-}
-
-function displayPlayerName(firstName: string | null, name: string) {
-  const first = firstName?.trim();
-  const display = name.trim();
-  if (!first || display.toLocaleLowerCase("de-DE").startsWith(`${first.toLocaleLowerCase("de-DE")} `) || display.localeCompare(first, "de-DE", { sensitivity: "base" }) === 0) {
-    return display;
-  }
-  return `${first} ${display}`;
-}
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(value);
-}
-
-function formatDelta(value: number) {
-  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-  return `${sign}${formatCurrency(Math.abs(value))}`;
-}
-
-function errorMessage(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  if (error && typeof error === "object") {
-    const candidate = error as { message?: unknown; status?: unknown; code?: unknown };
-    if (typeof candidate.message === "string" && candidate.message.trim()) {
-      const suffix = typeof candidate.status === "number" ? ` (HTTP ${candidate.status})` : "";
-      return `${candidate.message}${suffix}`;
-    }
-  }
-  return "Kickbase hat die Aktion abgelehnt.";
 }

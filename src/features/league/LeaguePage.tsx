@@ -1,23 +1,14 @@
-import { useMemo, useState, type ReactNode } from "react";
-import {
-  type ColumnDef,
-  type SortingState,
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, Crown, Search, Trophy, UsersRound } from "lucide-react";
+import { useMemo, useState } from "react";
+import { type ColumnDef, type SortingState, getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
+import { Crown, Search, Trophy, UsersRound } from "lucide-react";
+import { DataTable } from "@/components/ui/DataTable";
+import { Metric, MetricStrip } from "@/components/ui/MetricStrip";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { formatCompactCurrency, formatCurrency, formatNumber, formatSignedCompactCurrency, toneOf } from "@/lib/format";
+import { compareNullableNumbers, isFiniteNumber } from "@/lib/numbers";
 import type { LeagueManager } from "./types";
 import { ManagerSquadDrawer } from "./ManagerSquadDrawer";
 import "./league.css";
-
-function compareNullableNumbers(a: number | null, b: number | null) {
-  if (a == null && b == null) return 0;
-  if (a == null) return -1;
-  if (b == null) return 1;
-  return a - b;
-}
 
 const columns: ColumnDef<LeagueManager>[] = [
   {
@@ -111,7 +102,7 @@ export function LeaguePage({
   });
 
   const stats = useMemo(() => {
-    const values = managers.map((manager) => manager.teamValue).filter(isNumber);
+    const values = managers.map((manager) => manager.teamValue).filter(isFiniteNumber);
     const leader = [...managers]
       .filter((manager) => manager.place != null)
       .sort((a, b) => (a.place ?? 999999) - (b.place ?? 999999))[0] ?? null;
@@ -123,27 +114,18 @@ export function LeaguePage({
 
   return (
     <section className="league-page">
-      <header className="league-page__header">
-        <div>
-          <h1 className="league-page__title">LIGA</h1>
-          <p className="league-page__subtitle">Ranking und Manager deiner aktiven Liga.</p>
-        </div>
-      </header>
+      <PageHeader title="Liga" subtitle="Rangliste und Manager deiner aktiven Liga." />
 
-      <div className="league-summary">
-        <SummaryMetric icon={<UsersRound size={16} />} label="Manager" value={formatNumber(managers.length)} />
-        <SummaryMetric
-          icon={<Trophy size={16} />}
-          label="Ø Teamwert"
-          value={stats.averageTeamValue == null ? "—" : formatCompactCurrency(stats.averageTeamValue)}
-        />
-        <SummaryMetric
-          icon={<Crown size={16} />}
+      <MetricStrip>
+        <Metric icon={<UsersRound />} label="Manager" value={formatNumber(managers.length)} />
+        <Metric icon={<Trophy />} label="Ø Teamwert" value={formatCompactCurrency(stats.averageTeamValue)} />
+        <Metric
+          icon={<Crown />}
           label="Führender"
           value={stats.leader?.name ?? "—"}
-          subvalue={stats.leader?.points == null ? undefined : `${formatNumber(stats.leader.points)} Punkte`}
+          hint={stats.leader?.points == null ? undefined : `${formatNumber(stats.leader.points)} Punkte`}
         />
-      </div>
+      </MetricStrip>
 
       <div className="league-toolbar">
         <div className="league-toolbar__hint">Managerübersicht</div>
@@ -159,82 +141,17 @@ export function LeaguePage({
       </div>
 
       <div className="league-table-frame">
-        <div className="league-table-scroll">
-          <table className="league-table">
-            <thead>
-              {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => {
-                    const sortable = header.column.getCanSort();
-                    const direction = header.column.getIsSorted();
-                    return (
-                      <th key={header.id}>
-                        <button
-                          type="button"
-                          className="league-table-sort"
-                          disabled={!sortable}
-                          onClick={header.column.getToggleSortingHandler()}
-                        >
-                          {flexRender(header.column.columnDef.header, header.getContext())}
-                          {sortable ? <SortIcon direction={direction} /> : null}
-                        </button>
-                      </th>
-                    );
-                  })}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((row) => (
-                <tr
-                  key={row.id}
-                  className={`${row.original.isSelf ? "is-self " : ""}is-clickable`.trim()}
-                  tabIndex={0}
-                  onClick={() => setSelectedManager(row.original)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setSelectedManager(row.original);
-                    }
-                  }}
-                  aria-label={`Kader von ${row.original.name} öffnen`}
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          <DataTable
+            table={table}
+            className="league-table"
+            rowClassName={(manager) => manager.isSelf ? "is-self is-clickable" : "is-clickable"}
+            rowLabel={(manager) => `Kader von ${manager.name} öffnen`}
+            onRowClick={setSelectedManager}
+          />
       </div>
 
-      <ManagerSquadDrawer
-        leagueId={leagueId}
-        manager={selectedManager}
-        onClose={() => setSelectedManager(null)}
-      />
+      {selectedManager ? <ManagerSquadDrawer leagueId={leagueId} manager={selectedManager} onClose={() => setSelectedManager(null)} /> : null}
     </section>
-  );
-}
-
-function SummaryMetric({
-  icon,
-  label,
-  value,
-  subvalue,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  subvalue?: string;
-}) {
-  return (
-    <div className="league-summary__metric">
-      <div className="league-summary__label">{icon}{label}</div>
-      <strong>{value}</strong>
-      {subvalue ? <span>{subvalue}</span> : null}
-    </div>
   );
 }
 
@@ -245,39 +162,5 @@ function NumericCell({ value, format, decimals = 0 }: { value: number | null; fo
 
 function SignedCurrency({ value }: { value: number | null }) {
   if (value == null) return <span className="league-value-empty">—</span>;
-  return <span className={`league-value league-value--${value > 0 ? "positive" : value < 0 ? "negative" : "neutral"}`}>
-    {value > 0 ? "+" : ""}{formatCompactCurrency(value)}
-  </span>;
-}
-
-function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
-  if (direction === "asc") return <ArrowUp size={13} />;
-  if (direction === "desc") return <ArrowDown size={13} />;
-  return <ArrowUpDown size={13} />;
-}
-
-function isNumber(value: number | null): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function formatCompactCurrency(value: number) {
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 }).format(value / 1_000_000)} Mio. €`;
-  if (abs >= 1_000) return `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 }).format(value / 1_000)} Tsd. €`;
-  return formatCurrency(value);
-}
-
-function formatNumber(value: number, decimals = 0) {
-  return new Intl.NumberFormat("de-DE", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value);
+  return <span className={`league-value league-value--${toneOf(value)}`}>{formatSignedCompactCurrency(value)}</span>;
 }

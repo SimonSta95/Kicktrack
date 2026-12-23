@@ -1,0 +1,161 @@
+.watchlist-page { display: grid; gap: 14px; color: var(--kb-white); }
+.watchlist-warning { margin: 0; color: var(--warning); font-size: 13px; }
+.watchlist-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.watchlist-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #131519;
+  overflow: hidden;
+}
+.watchlist-card > header {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.watchlist-card > header > span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.watchlist-card > header svg { color: var(--kb-live-red); }
+.watchlist-card > header small { color: var(--kb-light-grey); font-size: 12px; }
+.watchlist-card > header button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--kb-white);
+  font-size: 12px;
+  font-weight: 700;
+}
+.watchlist-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.watchlist-table th {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--kb-light-grey);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.watchlist-table td {
+  height: 56px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.watchlist-table tr:last-child td { border-bottom: 0; }
+.watchlist-table th:first-child,
+.watchlist-table td:first-child { width: 100%; max-width: 0; padding-left: 16px; }
+.watchlist-table tbody tr { cursor: pointer; }
+.watchlist-table tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+.watchlist-table .is-number { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.watchlist-table .is-positive { color: var(--positive); }
+.watchlist-table .is-negative { color: var(--negative); }
+.watchlist-player {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.watchlist-player__portrait {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  background: #24272b;
+  font-weight: 700;
+}
+.watchlist-player__portrait img { width: 100%; height: 100%; object-fit: cover; }
+.watchlist-player__team {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+.watchlist-player__name {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  line-height: 1.15;
+}
+.watchlist-player__name small,
+.watchlist-player__name strong { display: block; overflow: hidden; text-overflow: ellipsis; }
+.watchlist-player__name small { color: var(--kb-light-grey); font-size: 12px; }
+.watchlist-market { color: var(--kb-grey); font-size: 13px; }
+.watchlist-market.is-missing { color: var(--warning); }
+.watchlist-market.is-listed {
+  display: grid;
+  gap: 2px;
+  color: var(--kb-white);
+  font-variant-numeric: tabular-nums;
+}
+.watchlist-market small { color: var(--kb-light-grey); font-size: 12px; }
+.watchlist-market small.is-soon { color: var(--warning); }
+.watchlist-alerts { margin: 0; padding: 0; list-style: none; }
+.watchlist-alerts li + li { border-top: 1px solid var(--border); }
+.watchlist-alerts button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--kb-light-grey);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+.watchlist-alerts button:hover { background: rgba(255, 255, 255, 0.025); }
+.watchlist-alerts button.is-unread { background: rgba(255, 70, 0, 0.06); color: var(--kb-white); }
+.watchlist-alerts strong { display: block; color: var(--kb-white); font-size: 13px; }
+.watchlist-alerts time {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  color: var(--kb-grey);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.watchlist-alerts time b {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--kb-live-red);
+  color: var(--kb-black);
+  font-size: 12px;
+}
+.watchlist-empty {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--kb-light-grey);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (max-width: 1399px) {
+  .watchlist-layout { grid-template-columns: minmax(0, 1fr); }
+}

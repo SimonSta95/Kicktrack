@@ -1,50 +1,28 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import {
-  type ColumnDef,
-  type SortingState,
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  useReactTable,
-} from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, ImageDown, Search, UserPlus, UsersRound } from "lucide-react";
-import type { PlayerPosition, SquadPlayer } from "./types";
-import { getBundledTeamLogo } from "../../lib/team-assets";
-import { usePlayerDetail } from "../player-detail/PlayerDetailProvider";
-import { PlayerStatus } from "../../components/player-status/PlayerStatus";
-import { PositionBadge } from "../../components/position-badge/PositionBadge";
-import { MarketDynamicsIndicator } from "../../components/market-dynamics/MarketDynamicsIndicator";
+import { type ColumnDef, type SortingState, getCoreRowModel, getSortedRowModel, useReactTable } from "@tanstack/react-table";
+import { ImageDown, Search, UserPlus, UsersRound } from "lucide-react";
+import { MarketDynamicsIndicator } from "@/components/market-dynamics/MarketDynamicsIndicator";
+import { MvPredictionIndicator } from "@/components/mv-prediction/MvPredictionIndicator";
+import { PlayerStatus } from "@/components/player-status/PlayerStatus";
+import { PositionBadge } from "@/components/position-badge/PositionBadge";
+import { DataTable } from "@/components/ui/DataTable";
+import { Metric, MetricStrip } from "@/components/ui/MetricStrip";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { SegmentedFilter } from "@/components/ui/SegmentedFilter";
+import { useAccountQuery } from "@/hooks/use-league-data";
+import { formatCurrency, formatNumber, formatSignedCompactCurrency, toneOf } from "@/lib/format";
+import { DEFAULT_SQUAD_LIMIT } from "@/lib/kickbase-rules";
+import { compareNullableNumbers, isFiniteNumber, pointsPerMillion } from "@/lib/numbers";
+import { POSITION_CODE, POSITION_FILTERS } from "@/lib/positions";
+import { getBundledTeamLogo } from "@/lib/team-assets";
 import { useMarketDynamics } from "../analytics/use-market-dynamics";
 import { useMvPredictions } from "../analytics/use-mv-predictions";
-import { MvPredictionIndicator } from "../../components/mv-prediction/MvPredictionIndicator";
+import { useMarketValueHistories, useRecentForms } from "../analytics/use-player-histories";
 import { PortraitManagerDrawer } from "../assets/PortraitManagerDrawer";
-import { getMarketValueHistories, getPlayerRecentForms } from "../analytics/api";
 import { MarketSparkline, RecentFormBars } from "../market/MarketMiniCharts";
+import { usePlayerDetail } from "../player-detail/PlayerDetailProvider";
+import type { PlayerPosition, SquadPlayer } from "./types";
 import "./squad.css";
-
-const POSITION_ORDER: Record<PlayerPosition, number> = {
-  GOALKEEPER: 1,
-  DEFENDER: 2,
-  MIDFIELDER: 3,
-  FORWARD: 4,
-  UNKNOWN: 5,
-};
-
-const POSITION_FILTERS: Array<{ value: "ALL" | PlayerPosition; label: string }> = [
-  { value: "ALL", label: "Alle" },
-  { value: "GOALKEEPER", label: "TW" },
-  { value: "DEFENDER", label: "ABW" },
-  { value: "MIDFIELDER", label: "MF" },
-  { value: "FORWARD", label: "ST" },
-];
-
-function compareNullableNumbers(a: number | null, b: number | null) {
-  if (a == null && b == null) return 0;
-  if (a == null) return -1;
-  if (b == null) return 1;
-  return a - b;
-}
 
 export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagueId: string }) {
   const { openPlayerDetail } = usePlayerDetail();
@@ -52,24 +30,13 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
   const [query, setQuery] = useState("");
   const [position, setPosition] = useState<"ALL" | PlayerPosition>("ALL");
   const [portraitManagerOpen, setPortraitManagerOpen] = useState(false);
-  const playerIds = useMemo(() => [...new Set(players.map((player) => player.id))].sort(), [players]);
-  const historiesQuery = useQuery({
-    queryKey: ["analytics", "market-value-histories", leagueId, playerIds],
-    queryFn: () => getMarketValueHistories(leagueId, playerIds),
-    enabled: Boolean(leagueId && playerIds.length),
-    staleTime: 30 * 60 * 1000,
-  });
-  const recentFormsQuery = useQuery({
-    queryKey: ["analytics", "player-recent-forms", leagueId, playerIds],
-    queryFn: () => getPlayerRecentForms(leagueId, playerIds),
-    enabled: Boolean(leagueId && playerIds.length),
-    staleTime: 30 * 60 * 1000,
-    retry: false,
-  });
-  const dynamicsInputs = useMemo(() => players.map((player) => ({ id: player.id, marketValue: player.marketValue, marketValueChange24h: player.marketValueChange24h })), [players]);
-  const dynamicsByPlayer = useMarketDynamics(leagueId, dynamicsInputs);
-  const predictionInputs = useMemo(() => players.map((player) => ({ playerId: player.id, marketValue: player.marketValue, marketValueChange24h: player.marketValueChange24h })), [players]);
-  const predictionQuery = useMvPredictions(leagueId, predictionInputs);
+  const squadLimit = useAccountQuery(leagueId).data?.squadLimit ?? DEFAULT_SQUAD_LIMIT;
+  const marketValues = useMemo(() => players.map(({ id, marketValue, marketValueChange24h }) => ({ playerId: id, marketValue, marketValueChange24h })), [players]);
+  const playerIds = useMemo(() => players.map((player) => player.id), [players]);
+  const { data: histories } = useMarketValueHistories(leagueId, playerIds);
+  const { data: forms, isLoading: formsLoading } = useRecentForms(leagueId, playerIds);
+  const dynamics = useMarketDynamics(leagueId, marketValues);
+  const predictions = useMvPredictions(leagueId, marketValues);
 
   const columns = useMemo<ColumnDef<SquadPlayer>[]>(() => [
     {
@@ -116,7 +83,7 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
     },
     {
       id: "position",
-      accessorFn: (player) => POSITION_ORDER[player.position],
+      accessorFn: (player) => POSITION_CODE[player.position],
       header: "Pos.",
       cell: ({ row }) => <PositionBadge position={row.original.position} />,
     },
@@ -128,7 +95,7 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
     },
     {
       accessorKey: "marketValueChange24h",
-      header: "24H",
+      header: "24 Std.",
       sortingFn: (a, b) => compareNullableNumbers(a.original.marketValueChange24h, b.original.marketValueChange24h),
       cell: ({ row }) => <SignedValue value={row.original.marketValueChange24h} />,
     },
@@ -136,19 +103,19 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
       id: "mvHistory",
       header: "MW-Verlauf",
       enableSorting: false,
-      cell: ({ row }) => <MarketSparkline points={historiesQuery.data?.[row.original.id] ?? []} prediction={predictionQuery.byPlayer.get(row.original.id)} currentValue={row.original.marketValue} />,
+      cell: ({ row }) => <MarketSparkline points={histories?.[row.original.id] ?? []} prediction={predictions.byPlayer.get(row.original.id)} currentValue={row.original.marketValue} />,
     },
     {
       id: "prediction",
-      header: "22U",
+      header: "22 Uhr",
       enableSorting: false,
-      cell: ({ row }) => <MvPredictionIndicator prediction={predictionQuery.byPlayer.get(row.original.id)} quality={predictionQuery.data?.quality} />,
+      cell: ({ row }) => <MvPredictionIndicator prediction={predictions.byPlayer.get(row.original.id)} quality={predictions.data?.quality} />,
     },
     {
       id: "dynamics",
       header: "Dynamik",
       enableSorting: false,
-      cell: ({ row }) => <MarketDynamicsIndicator dynamics={dynamicsByPlayer.get(row.original.id)} />,
+      cell: ({ row }) => <MarketDynamicsIndicator dynamics={dynamics.get(row.original.id)} />,
     },
     {
       accessorKey: "marketValueGainLoss",
@@ -172,7 +139,7 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
       id: "recentForm",
       header: "Form",
       enableSorting: false,
-      cell: ({ row }) => <RecentFormBars entries={recentFormsQuery.data?.forms[row.original.id]} loading={recentFormsQuery.isLoading} unavailable={recentFormsQuery.data?.unavailablePlayerIds.includes(row.original.id)} />,
+      cell: ({ row }) => <RecentFormBars entries={forms?.forms[row.original.id]} loading={formsLoading} unavailable={forms?.unavailablePlayerIds.includes(row.original.id)} />,
     },
     {
       id: "pointsPerMillion",
@@ -181,7 +148,7 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
       sortingFn: "basic", sortUndefined: "last",
       cell: ({ row }) => <NumericCell value={pointsPerMillion(row.original.averagePoints, row.original.marketValue)} decimals={1} />,
     },
-  ], [dynamicsByPlayer, historiesQuery.data, leagueId, predictionQuery.byPlayer, predictionQuery.data?.quality, recentFormsQuery.data, recentFormsQuery.isLoading]);
+  ], [dynamics, histories, leagueId, predictions.byPlayer, predictions.data?.quality, forms, formsLoading]);
 
   const filteredPlayers = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase("de-DE");
@@ -192,7 +159,7 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
     });
   }, [players, position, query]);
 
-  const freeSlots = Math.max(18 - players.length, 0);
+  const freeSlots = Math.max(squadLimit - players.length, 0);
   const showRosterSlots = position === "ALL" && query.trim() === "";
 
   const table = useReactTable({
@@ -205,9 +172,9 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
   });
 
   const totals = useMemo(() => {
-    const knownMarketValues = players.map((player) => player.marketValue).filter(isNumber);
-    const knownChanges = players.map((player) => player.marketValueChange24h).filter(isNumber);
-    const knownAverages = players.map((player) => player.averagePoints).filter(isNumber);
+    const knownMarketValues = players.map((player) => player.marketValue).filter(isFiniteNumber);
+    const knownChanges = players.map((player) => player.marketValueChange24h).filter(isFiniteNumber);
+    const knownAverages = players.map((player) => player.averagePoints).filter(isFiniteNumber);
 
     return {
       marketValue: knownMarketValues.reduce((sum, value) => sum + value, 0),
@@ -221,40 +188,23 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
 
   return (
     <section className="squad-page">
-      <header className="squad-page__header">
-        <div>
-          <h1 className="squad-page__title">KADER</h1>
-          <p className="squad-page__subtitle">Dein aktueller Kader als kompakte Arbeitsansicht.</p>
+      <PageHeader title="Kader" subtitle="Dein aktueller Kader auf einen Blick.">
+        <button type="button" className="page-button" onClick={() => setPortraitManagerOpen(true)}><ImageDown size={15}/>Spielerbilder</button>
+        <div className={`squad-page__count ${players.length >= squadLimit ? "is-full" : ""}`}>
+          <UsersRound size={16} />
+          <span><strong>{players.length} / {squadLimit}</strong> Spieler</span>
+          <small>{freeSlots} frei</small>
         </div>
-        <div className="squad-page__header-actions">
-          <button type="button" className="squad-assets-trigger" onClick={() => setPortraitManagerOpen(true)}><ImageDown size={15}/><span>Spielerbilder</span></button>
-          <div className={`squad-page__count ${players.length >= 18 ? "is-full" : ""}`}>
-            <UsersRound size={16} />
-            <span><strong>{players.length} / 18</strong> Spieler</span>
-            <small>{Math.max(18 - players.length, 0)} frei</small>
-          </div>
-        </div>
-      </header>
+      </PageHeader>
 
-      <div className="squad-summary">
-        <SummaryMetric label="Kaderwert" value={formatCurrency(totals.marketValue)} />
-        <SummaryMetric label="24H Bewegung" value={formatSignedCurrency(totals.change24h)} tone={toneFor(totals.change24h)} />
-        <SummaryMetric label="Ø Punkte" value={totals.averagePoints == null ? "—" : formatNumber(totals.averagePoints, 1)} />
-      </div>
+      <MetricStrip>
+        <Metric label="Kaderwert" value={formatCurrency(totals.marketValue)} />
+        <Metric label="Veränderung 24 Std." value={formatSignedCompactCurrency(totals.change24h)} tone={toneOf(totals.change24h)} />
+        <Metric label="Ø Punkte" value={formatNumber(totals.averagePoints, 1)} />
+      </MetricStrip>
 
       <div className="squad-toolbar">
-        <div className="position-filter" role="group" aria-label="Nach Position filtern">
-          {POSITION_FILTERS.map((filter) => (
-            <button
-              type="button"
-              key={filter.value}
-              className={position === filter.value ? "is-active" : ""}
-              onClick={() => setPosition(filter.value)}
-            >
-              {filter.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedFilter label="Nach Position filtern" options={POSITION_FILTERS} value={position} onChange={setPosition} />
 
         <label className="squad-search">
           <Search size={15} aria-hidden />
@@ -268,65 +218,28 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
       </div>
 
       <div className="squad-table-frame">
-        <table className="squad-table">
-          <thead>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  const sortable = header.column.getCanSort();
-                  const direction = header.column.getIsSorted();
-                  return (
-                    <th key={header.id}>
-                      <button
-                        type="button"
-                        className="table-sort"
-                        disabled={!sortable}
-                        onClick={header.column.getToggleSortingHandler()}
-                      >
-                        {flexRender(header.column.columnDef.header, header.getContext())}
-                        {sortable ? <SortIcon direction={direction} /> : null}
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            ))}
-          </thead>
-          <tbody>
-            {table.getRowModel().rows.map((row) => (
-              <tr
-                key={row.id}
-                className="squad-player-row"
-                tabIndex={0}
-                onClick={() => openPlayerDetail({ playerId: row.original.id, leagueId, context: { source: "squad", label: "Dein Kader" } })}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    openPlayerDetail({ playerId: row.original.id, leagueId, context: { source: "squad", label: "Dein Kader" } });
-                  }
-                }}
-              >
-                {row.getVisibleCells().map((cell) => (
-                  <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                ))}
-              </tr>
-            ))}
-
-            {showRosterSlots
-              ? Array.from({ length: freeSlots }, (_, index) => (
-                  <tr className="squad-slot-row" key={`free-slot-${index}`}>
-                    <td colSpan={columns.length}>
-                      <div className="squad-slot">
-                        <UserPlus size={14} aria-hidden />
-                        <span>Freier Kaderplatz</span>
-                        <small>Slot {players.length + index + 1} / 18</small>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              : null}
-          </tbody>
-        </table>
+        <DataTable
+          table={table}
+          className="squad-table"
+          rowClassName={() => "squad-player-row"}
+          rowLabel={(player) => `${player.name} öffnen`}
+          onRowClick={(player) => openPlayerDetail({ playerId: player.id, leagueId, context: { source: "squad", label: "Dein Kader" } })}
+        >
+          {showRosterSlots
+            ? Array.from({ length: freeSlots }, (_, index) => (
+                <tr className="squad-slot-row" key={`free-slot-${index}`}>
+                  {/* No colSpan: it would also reserve room for hidden columns. */}
+                  <td>
+                    <div className="squad-slot">
+                      <UserPlus size={14} aria-hidden />
+                      <span>Freier Kaderplatz</span>
+                      <small>Slot {players.length + index + 1} / {squadLimit}</small>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            : null}
+        </DataTable>
 
         {filteredPlayers.length === 0 && !showRosterSlots ? (
           <div className="squad-empty">Keine Spieler passen zu deinem Filter.</div>
@@ -337,15 +250,6 @@ export function SquadPage({ players, leagueId }: { players: SquadPlayer[]; leagu
   );
 }
 
-function SummaryMetric({ label, value, tone = "neutral" }: { label: string; value: string; tone?: "positive" | "negative" | "neutral" }) {
-  return (
-    <div className="squad-summary__item">
-      <span>{label}</span>
-      <strong className={`tone-${tone}`}>{value}</strong>
-    </div>
-  );
-}
-
 function NumericCell({ value, format, decimals = 0 }: { value: number | null; format?: "currency"; decimals?: number }) {
   if (value == null) return <span className="table-null">—</span>;
   return <span className="table-number">{format === "currency" ? formatCurrency(value) : formatNumber(value, decimals)}</span>;
@@ -353,53 +257,5 @@ function NumericCell({ value, format, decimals = 0 }: { value: number | null; fo
 
 function SignedValue({ value }: { value: number | null }) {
   if (value == null) return <span className="table-null">—</span>;
-  return <span className={`table-number tone-${toneFor(value)}`}>{formatSignedCurrency(value)}</span>;
-}
-
-function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
-  if (direction === "asc") return <ArrowUp size={13} />;
-  if (direction === "desc") return <ArrowDown size={13} />;
-  return <ArrowUpDown size={13} className="table-sort__idle" />;
-}
-
-function toneFor(value: number) {
-  if (value > 0) return "positive" as const;
-  if (value < 0) return "negative" as const;
-  return "neutral" as const;
-}
-
-function isNumber(value: number | null): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
-function formatSignedCurrency(value: number) {
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${formatCompactCurrency(value)}`;
-}
-
-function formatCompactCurrency(value: number) {
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(value / 1_000_000).toLocaleString("de-DE", { maximumFractionDigits: 2 })} Mio. €`;
-  if (abs >= 1_000) return `${Math.round(value / 1_000).toLocaleString("de-DE")} Tsd. €`;
-  return `${value.toLocaleString("de-DE")} €`;
-}
-
-function formatNumber(value: number, decimals = 0) {
-  return value.toLocaleString("de-DE", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-}
-
-function pointsPerMillion(averagePoints: number | null, marketValue: number | null) {
-  if (averagePoints == null || marketValue == null || marketValue <= 0) return null;
-  return averagePoints / (marketValue / 1_000_000);
+  return <span className={`table-number tone-${toneOf(value)}`}>{formatSignedCompactCurrency(value)}</span>;
 }

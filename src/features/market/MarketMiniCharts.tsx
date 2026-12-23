@@ -17,7 +17,7 @@ export function MarketSparkline({ points, prediction, currentValue }: { points: 
   const y = (value: number) => 26 - ((value - min) / span) * 22;
   const path = recent.map((point, index) => `${index ? "L" : "M"}${x(point.date).toFixed(1)},${y(point.value).toFixed(1)}`).join(" ");
   return <span className={`market-mini-spark ${stale ? "is-stale" : ""}`} title={`${recent[0].date} bis ${recent[recent.length-1].date}${stale ? " · Daten veraltet" : ""}${expected == null ? "" : ` · Prognose: ${Math.round(expected).toLocaleString("de-DE")} €`}`}>
-    <svg viewBox="0 0 100 30" width="100" height="30" role="img" aria-label="Marktwertentwicklung">
+    <svg viewBox="0 0 100 30" width="100%" height="30" role="img" aria-label="Marktwertentwicklung">
       <path d={path} stroke={color} strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" fill="none" />
       {expected != null && <path d={`M${x(recent[recent.length-1].date)},${y(recent[recent.length-1].value)} L97,${y(expected)}`} stroke={color} strokeWidth="2" strokeDasharray="3 3" fill="none" />}
     </svg>

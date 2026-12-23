@@ -34,8 +34,18 @@ impl CommandError {
     pub fn session_expired() -> Self {
         Self {
             code: "SESSION_EXPIRED",
-            message: "Deine Kickbase-Session ist abgelaufen. Bitte melde dich erneut an.".to_string(),
+            message: "Deine Kickbase-Session ist abgelaufen. Bitte melde dich erneut an."
+                .to_string(),
             status: Some(401),
+        }
+    }
+
+    /// The session is still valid, but Kickbase refuses this resource.
+    pub fn forbidden() -> Self {
+        Self {
+            code: "KICKBASE_HTTP_ERROR",
+            message: "Kickbase verweigert den Zugriff auf diese Daten.".to_string(),
+            status: Some(403),
         }
     }
 

@@ -1,4 +1,4 @@
-# KickTrack 0.8.33
+# KickTrack 0.8.34
 
 Desktop-App für Kickbase auf Basis von Tauri, React und TypeScript. Das Rust-Backend kapselt Kickbase-Zugriffe, lokale Persistenz und autoritative Write-Preflights; das React-Frontend stellt Markt, Kader, Liga, Analysen und Player Detail dar.
 
@@ -15,16 +15,20 @@ Die Grafik zeigt den vereinfachten Datenfluss von der Kickbase API über das Tau
 - Transfermarkt mit Geboten, Verkäufen, Restzeit, Marktwert-/Punktesignalen und Budgetplaner.
 - Kader- und Ligaansichten inklusive nächstem Spieltag und Managerdetails.
 - Vollbild-Player-Detail mit Marktwertverlauf, Tagesänderungen, Zeitraumstatistik, Liga-Transfers, Punktehistorie, Fair Value, Restprogramm und Punkte-Aufschlüsselung.
-- Ligaweite Fair-Value-Analyse mit logarithmischem Marktwert-/Punkte-Diagramm, Positionskurven, ±25-%-Band und Markt-/Kaderfiltern.
+- Ligaweite Fair-Value-Analyse mit logarithmischem Marktwert-/Punkte-Diagramm, Positionskurven und ±25-%-Band. „Mein Kader“ zeigt die bewerteten Spieler aus deiner Kaderliste der gewählten Liga, einschließlich eigener Transfermarktangebote.
 - Aufstellungsplaner mit Formation, manuellen Wechseln und transparenten Expected Points aus Saisonwert, Form, Status und Heim-/Auswärtsspiel.
 - Transfer-Simulator mit Punkte-Effekt, Budgetprüfung und punkteschonender Verkaufskombination ohne automatische Kickbase-Aktion.
+- Merkliste je Liga (bis zu 30 Spieler) mit Hinweisen auf neue und ablaufende Angebote, Statuswechsel und große Marktwertsprünge. KickTrack prüft sie alle 5 Minuten, solange die App läuft; Hinweise erscheinen in der App und durch Blinken in der Taskleiste.
+- Gegnerstärke als Heatmap: die nächsten fünf Spieltage aller Vereine, getrennt für Tor/Abwehr, Mittelfeld und Sturm.
+- Gewinner und Verlierer des Tages auf der Übersicht: größte Marktwertänderungen in Liga, Transfermarkt oder eigenem Kader.
+- Prognose-Bilanz: vergleicht die 22-Uhr-Prognosen der letzten 30 Tage mit den tatsächlichen Änderungen.
 - Live-Spieltag-Center mit Manager-Ranking, eigener Aufstellung und Aktualisierung alle 30 Sekunden.
 - Markt- und Kadertabellen mit direkt sichtbarem MW-Verlauf und aktueller Spieltagsform.
 - Lokale SQLite-Persistenz für historische Daten, Transfers, Portraits und Analytics.
 - Gebote werden doppelt geprüft: lokaler Frontend-Preflight für Feedback und autoritativer Rust-Preflight direkt vor dem Kickbase-Write.
 - Optionaler Dauerlogin: Nach ausdrücklicher Aktivierung liegen Zugangsdaten ausschließlich im Windows Credential Manager; KickTrack erneuert ablaufende Kickbase-Tokens vor der nächsten Anfrage.
 
-Beim normalen Login wird kein Passwort gespeichert. „Dauerhaft angemeldet bleiben“ ist standardmäßig deaktiviert und kann jederzeit durch Abmelden widerrufen werden. Weil Kickbase keine dokumentierte Refresh-Token-Schnittstelle bereitstellt, erfolgt die Erneuerung über eine neue Anmeldung mit den geschützten Zugangsdaten. Schreibende Requests werden dabei nie automatisch wiederholt.
+Beim normalen Login wird kein Passwort gespeichert. „Dauerhaft angemeldet bleiben“ ist standardmäßig deaktiviert und kann jederzeit durch Abmelden widerrufen werden. Weil Kickbase keine dokumentierte Refresh-Token-Schnittstelle bereitstellt, erfolgt die Erneuerung über eine neue Anmeldung mit den geschützten Zugangsdaten. Lehnt Kickbase ein Token vorzeitig ab, wird es verworfen und vor der nächsten Anfrage erneuert; ohne gespeicherte Zugangsdaten führt KickTrack zurück zum Login. Schreibende Requests werden dabei nie automatisch wiederholt.
 
 ## Sicherheit des öffentlichen Repositories
 
@@ -38,6 +42,18 @@ Voraussetzungen: Node.js/npm sowie eine funktionierende Rust-/Tauri-Toolchain.
 npm ci
 npm run tauri dev
 ```
+
+### Schriften und Logos selbst besorgen
+
+Die Schriften und das Logo von Kickbase sowie die Vereinslogos sind rechtlich geschützt und **nicht Teil dieses Repositories**. Wer sie verwenden möchte, muss sie sich selbst besorgen und klären, ob er sie nutzen darf:
+
+| Dateien | Ordner |
+|---|---|
+| Schriften (`.woff2`) | `src/assets/fonts/` |
+| Kickbase-Logo (`kickbase-wordmark-white.svg`) | `public/branding/` |
+| Vereinslogos (`<Vereins-ID>.png`) | `src/assets/teams/` |
+
+Die genauen Dateinamen stehen in [src/assets/branding/README.md](src/assets/branding/README.md). Ohne diese Dateien lässt sich KickTrack trotzdem bauen und benutzen. Es zeigt dann Systemschriften und den Schriftzug „KickTrack“, Vereinslogos fehlen.
 
 Relevante Checks:
 
@@ -59,22 +75,41 @@ Eine eigenständige Release-EXE mit eingebettetem Frontend wird über die Tauri-
 powershell -ExecutionPolicy Bypass -File .\build-portable.ps1
 ```
 
-Das Ergebnis liegt als `KickTrack-0.8.33-portable.zip` im Projektverzeichnis. Ein direktes `cargo build --release` reicht nicht aus, weil dabei Tauri ohne sein Release-`custom-protocol` gebaut werden kann und die Anwendung anschließend fälschlich `localhost` aufruft.
+Das Ergebnis liegt als `KickTrack-0.8.34-portable.zip` im Projektverzeichnis. Ein direktes `cargo build --release` reicht nicht aus, weil dabei Tauri ohne sein Release-`custom-protocol` gebaut werden kann und die Anwendung anschließend fälschlich `localhost` aufruft.
 
 ## Architektur
 
 - `src/features/*`: fachlich geschnittene React-Features.
-- `src/components/*`: wiederverwendbare UI-Komponenten.
+- `src/components/*`: wiederverwendbare UI-Komponenten, z. B. `DataTable`, `SideDrawer` und `PageState` für Laden, Fehler und leere Seiten.
 - `src/lib/*`: kleine, projektweite Hilfen und fachliche Defaults.
 - `src-tauri/src/commands/*`: Tauri-Commands und Write-Preflights.
-- `src-tauri/src/kickbase/*`: Kickbase-HTTP-/Parsing-Schicht.
+- `src-tauri/src/kickbase/*`: Kickbase-HTTP-/Parsing-Schicht; `json.rs` liest die uneinheitlichen Felder an einer Stelle.
+- `src-tauri/src/mv_prediction/*`: Marktwertprognose, Berechnung in `model.rs` ohne Datenbankzugriff.
+- `src-tauri/src/portraits/*`: Spielerbilder und FotMob-Suche.
 - `src-tauri/src/db/*`: SQLite-Schema, Migrationen und Persistenz.
 
-Beim Start werden versionierte, idempotente Migrationen ausgeführt. Sie legen auch auf einer vollständig neuen Installation alle Tabellen für Marktwert-Historie und Dashboard-Snapshots an; bestehende AppData-Daten werden nicht zurückgesetzt.
+Beim Start werden versionierte, idempotente Migrationen ausgeführt. Sie legen auch auf einer vollständig neuen Installation alle Tabellen für Marktwert-Historie, Dashboard-Snapshots, Merkliste und Prognosen an; bestehende AppData-Daten werden nicht zurückgesetzt.
 
 Kickbase-spezifische Defaultregeln wie Kaderlimit und Kreditquote sind pro Runtime zentral definiert. API-Werte haben Vorrang; Defaults greifen nur, wenn Kickbase keinen Wert liefert.
 
 ## Changelog
+
+### 0.8.34
+
+- Merkliste mit Hinweisen und Gegnerstärke-Heatmap ergänzt.
+- Übersicht zeigt Gewinner und Verlierer des Tages, die Prognose-Bilanz und einen Countdown bis zum ersten Anstoß des nächsten Spieltags.
+- Gebote: Eingabefeld mit Tausenderpunkten und Rückfrage, wenn ein Gebot mindestens 25 % über Marktwert und Preis liegt.
+- Alle Seiten verwenden dieselben Seitenköpfe, Kennzahlen und Filter; Fachbegriffe sind durch verständliche deutsche Texte ersetzt.
+- Ligaübersicht lädt die Manager gleichzeitig statt nacheinander.
+- Schriften und Logos von Kickbase sowie Vereinslogos sind nicht mehr Teil des Repositories und müssen selbst besorgt werden.
+- Fair Value in Markt und Player-Detail verwendet dasselbe Ligamodell wie die Fair-Value-Seite.
+- Oberfläche vereinheitlicht: Mindestschriftgröße 12 px, bessere Kontraste, sichtbarer Tastaturfokus, einheitliche Tabellen, Seitenleisten und Lade-/Fehlerzustände, neue Trend-Symbole.
+- Frontend und Rust-Backend in kleinere Module zerlegt und doppelte Hilfsfunktionen zusammengeführt; Prognosen werden gebündelt gespeichert, ein abgebrochener Backtest lässt den alten Stand bestehen.
+- Marktwert- und Fair-Value-Diagramm nutzen die volle Breite; markierter Tag und Infofeld sitzen genau an der Maus bzw. am Punkt, Höchst- und Tiefstwert sind nicht mehr vertauscht.
+- Kader, Markt und Liga verteilen den Platz in breiten Fenstern auf alle Spalten statt nur auf die Namensspalte.
+- Live-Seite zeigt Saisonrang, Gesamtpunkte und die Spieltagspunkte der eigenen gewerteten Elf.
+- Transfers im Spielerdetail erscheinen als „von → zu“.
+- App- und Portable-Version auf 0.8.34 angehoben.
 
 ### 0.8.33
 

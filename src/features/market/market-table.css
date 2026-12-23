@@ -1,0 +1,225 @@
+/*
+ * Fixed column widths. The player column takes the remaining space; narrower
+ * windows drop the least important columns instead of cutting values off.
+ */
+.market-table-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(19, 20, 23, .78);
+}
+.market-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.market-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #181a1e;
+}
+.market-table th {
+  height: 36px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.market-table td {
+  height: 54px;
+  padding: 0 6px;
+  border-bottom: 1px solid rgba(126, 129, 135, .18);
+  font-size: 13px;
+}
+.market-table tbody tr:last-child td { border-bottom: 0; }
+.market-table-empty { padding: 32px 16px; color: var(--muted-foreground); text-align: center; }
+.market-table .col-position { width: 46px; }
+.market-table .col-position .table-sort__idle { display: none; }
+.market-table .col-seller { width: 74px; }
+.market-table .col-marketValue { width: 108px; }
+.market-table .col-marketValueChange24h { width: 88px; }
+.market-table .col-mvHistory { width: 84px; }
+.market-table .col-price { width: 104px; }
+.market-table .col-leaguePrice { width: 84px; }
+.market-table .col-points { width: 68px; }
+.market-table .col-pointsPerMillion { width: 72px; }
+.market-table .col-recentForm { width: 84px; }
+.market-table .col-ownOffer { width: 98px; }
+.market-table .col-expiresInSeconds { width: 78px; }
+.market-table .col-actions { width: 74px; }
+.market-row { cursor: pointer; transition: background-color .12s ease; }
+.market-row:hover { background: rgba(255, 255, 255, .03); }
+.market-row:focus-visible { outline-offset: -2px; background: rgba(255, 70, 0, .05); }
+.market-player {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.market-player__portrait {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 50%;
+  background: #24272b;
+  font-weight: 800;
+}
+.market-player__portrait img { width: 100%; height: 100%; object-fit: cover; }
+.market-player__team {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+.market-player__name-block {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.1;
+}
+.market-player__name-block strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-player__above {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.market-player__first-name {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-player__new {
+  flex: 0 0 auto;
+  color: var(--kb-live);
+  font-size: 12px;
+  font-weight: 800;
+}
+.market-seller {
+  display: block;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-seller--kickbase { color: var(--muted-foreground); }
+.market-seller--self { color: var(--kb-live); font-weight: 700; }
+.market-value,
+.market-own-offer,
+.market-expiry { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.market-value.is-positive { color: var(--positive); }
+.market-value.is-negative { color: var(--negative); }
+.market-own-offer { color: var(--info); }
+.market-expiry.is-soon { color: var(--warning); }
+.market-empty { color: var(--kb-grey); }
+.market-value-cell,
+.market-points-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.market-points-cell strong { font-weight: 800; }
+.market-value-cell > small,
+.market-points-cell small { color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
+.market-value-cell > small.is-cheap { color: var(--positive); }
+.market-value-cell > small.is-expensive { color: var(--negative); }
+.market-value-cell > small.market-price-seller,
+.market-value-cell > small.market-price-bid { display: none; }
+.market-value-cell > small.market-price-bid { color: var(--info); }
+.market-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.market-action-trigger {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 70, 0, .42);
+  border-radius: 6px;
+  background: rgba(255, 70, 0, .08);
+  color: var(--kb-live);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.market-action-trigger:hover { background: rgba(255, 70, 0, .16); }
+.market-action-trigger.has-offer {
+  border-color: rgba(119, 169, 255, .42);
+  background: rgba(119, 169, 255, .08);
+  color: var(--info);
+}
+.market-action-trigger.is-sale { color: var(--kb-white); }
+.market-action-trigger > span { display: none; }
+
+/* In wide windows every column has a width, so all of them share the spare room. */
+@media (min-width: 1620px) {
+  .market-table .col-name { width: 215px; }
+}
+@media (min-width: 1701px) {
+  .market-table .col-actions { width: 132px; }
+  .market-action-trigger { width: 88px; }
+  .market-action-trigger > span { display: inline; }
+}
+
+@media (max-width: 1559px) {
+  .market-table .col-recentForm,
+  .market-table .col-seller { display: none; }
+  .market-value-cell > small.market-price-seller { display: block; }
+}
+
+@media (max-width: 1429px) {
+  .market-table .col-pointsPerMillion { display: none; }
+}
+
+@media (max-width: 1349px) {
+  .market-table .col-ownOffer,
+  .market-value-cell.has-bid > small.market-price-seller { display: none; }
+  .market-value-cell > small.market-price-bid { display: block; }
+}
+
+@media (max-width: 1250px) {
+  .market-table .col-leaguePrice { display: none; }
+  .market-table .col-position { width: 42px; }
+  .market-table .col-marketValue { width: 100px; }
+  .market-table .col-marketValueChange24h { width: 84px; }
+  .market-table .col-price { width: 94px; }
+  .market-table .col-points { width: 62px; }
+  .market-table .col-expiresInSeconds { width: 70px; }
+}
+
+@media (max-width: 1250px) {
+  .market-player { gap: 5px; }
+  .market-player__portrait { width: 32px; height: 32px; }
+  .market-player__team { width: 18px; height: 18px; }
+}
+@media (max-height: 760px) {
+  .market-table td { height: 48px; }
+}

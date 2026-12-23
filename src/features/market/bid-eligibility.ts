@@ -93,6 +93,20 @@ export function evaluateBidEligibility(input: BidEligibilityInput): BidEligibili
   };
 }
 
+/** From this share above the usual amount a bid has to be confirmed. */
+const CONSPICUOUS_BID_RATIO = 0.25;
+
+/**
+ * How far a bid exceeds the market value or, if higher, the asking price
+ * (0.4 = 40 %). Null if the bid is not conspicuous. Protects against typos.
+ */
+export function conspicuousBidExcess(bid: number | null, marketValue: number | null, askingPrice: number | null) {
+  const usual = Math.max(marketValue ?? 0, askingPrice ?? 0);
+  if (bid == null || usual <= 0) return null;
+  const excess = bid / usual - 1;
+  return excess >= CONSPICUOUS_BID_RATIO ? excess : null;
+}
+
 export function bidReasonLabel(reason: BidEligibilityReason) {
   switch (reason) {
     case "INVALID_AMOUNT": return "Bitte ein gültiges Gebot eingeben.";

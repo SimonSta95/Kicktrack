@@ -12,15 +12,14 @@ import { useQuery } from "@tanstack/react-query";
 import { getPlayerDetail } from "@/features/player-detail/api";
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type MouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { getInwardFloatingPosition } from "../../lib/floating-position";
+import { useFloatingPanel } from "@/hooks/use-floating-panel";
+import { activeStatusCodes } from "../../lib/player-status";
 import "./player-status.css";
 
 export type PlayerStatusProps = {
@@ -53,7 +52,7 @@ const STATUS_DEFINITIONS: StatusDefinition[] = [
 ];
 
 export function getPlayerStatusLabel(status: number | null, statusList?: number[] | null, statusText?: string | null) {
-  const activeCodes = getActiveCodes(status, statusList);
+  const activeCodes = activeStatusCodes(status, statusList);
   const definitions = activeCodes
     .map((code) => STATUS_DEFINITIONS.find((definition) => definition.code === code))
     .filter((definition): definition is StatusDefinition => Boolean(definition));
@@ -76,9 +75,7 @@ export function PlayerStatus({ status, statusList, statusText, compact = true, p
   const definitions = useStatusDefinitions(status, statusList);
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const { triggerRef, panelRef, panelStyle } = useFloatingPanel(open);
   const closeTimer = useRef<number | null>(null);
 
   const primary = definitions[0];
@@ -107,38 +104,17 @@ export function PlayerStatus({ status, statusList, statusText, compact = true, p
     }, 110);
   }
 
-  function updatePosition() {
-    const trigger = triggerRef.current?.getBoundingClientRect();
-    const popover = popoverRef.current?.getBoundingClientRect();
-    if (!trigger || !popover) return;
-    const next = getInwardFloatingPosition(trigger, popover, { margin: 12, gap: 8 });
-    setPopoverStyle({ left: next.left, top: next.top });
-  }
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const frame = window.requestAnimationFrame(updatePosition);
-    const onViewportChange = () => updatePosition();
-    window.addEventListener("resize", onViewportChange);
-    window.addEventListener("scroll", onViewportChange, true);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("scroll", onViewportChange, true);
-    };
-  }, [open, detailText]);
-
   useEffect(() => {
     if (!pinned) return;
     const onPointerDown = (event: PointerEvent) => {
       const node = event.target as Node;
-      if (triggerRef.current?.contains(node) || popoverRef.current?.contains(node)) return;
+      if (triggerRef.current?.contains(node) || panelRef.current?.contains(node)) return;
       setPinned(false);
       setOpen(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [pinned]);
+  }, [panelRef, pinned, triggerRef]);
 
   useEffect(() => () => cancelClose(), []);
 
@@ -179,9 +155,9 @@ export function PlayerStatus({ status, statusList, statusText, compact = true, p
       </button>
       {open && typeof document !== "undefined" ? createPortal(
         <div
-          ref={popoverRef}
+          ref={panelRef}
           className="player-status-popover"
-          style={popoverStyle}
+          style={panelStyle}
           role="status"
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleClose}
@@ -232,7 +208,7 @@ export function PlayerStatusDetails({ status, statusList, statusText }: PlayerSt
 
 function useStatusDefinitions(status: number | null, statusList?: number[] | null) {
   return useMemo(() => {
-    const activeCodes = getActiveCodes(status, statusList);
+    const activeCodes = activeStatusCodes(status, statusList);
     return activeCodes
       .map((code) => STATUS_DEFINITIONS.find((definition) => definition.code === code))
       .filter((definition): definition is StatusDefinition => Boolean(definition));
@@ -246,15 +222,6 @@ function StatusGlyph({ definition, Icon }: { definition: StatusDefinition; Icon:
       {definition.cardTone === "mixed" ? <span className="player-status-glyph__second-card" /> : null}
     </span>
   );
-}
-
-function getActiveCodes(status: number | null, statusList?: number[] | null) {
-  const fromList = statusList?.filter((code) => code > 0) ?? [];
-  if (fromList.length) return [...new Set(fromList)];
-  if (!status || status <= 0) return [];
-  return STATUS_DEFINITIONS
-    .filter((definition) => (status & definition.code) === definition.code)
-    .map((definition) => definition.code);
 }
 
 function cleanStatusText(value?: string | null) {

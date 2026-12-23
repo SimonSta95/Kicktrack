@@ -4,6 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::error::CommandError;
+use super::json::*;
+use super::player_fields::{status_codes, status_text};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,8 +83,7 @@ pub fn parse_team_logos(value: &Value) -> HashMap<String, String> {
 
 fn parse_player(value: &Value) -> Option<SquadPlayer> {
     let id = string_value(value, &["i", "pi", "id"])?;
-    let name = string_value(value, &["n", "pn", "name"])
-        .unwrap_or_else(|| format!("Spieler {id}"));
+    let name = string_value(value, &["n", "pn", "name"]).unwrap_or_else(|| format!("Spieler {id}"));
 
     debug_status_payload("squad", &id, &name, value);
 
@@ -107,7 +108,7 @@ fn parse_player(value: &Value) -> Option<SquadPlayer> {
     })
 }
 
-fn parse_position(value: Option<i64>) -> PlayerPosition {
+pub fn parse_position(value: Option<i64>) -> PlayerPosition {
     match value {
         Some(1) => PlayerPosition::Goalkeeper,
         Some(2) => PlayerPosition::Defender,
@@ -116,59 +117,6 @@ fn parse_position(value: Option<i64>) -> PlayerPosition {
         _ => PlayerPosition::Unknown,
     }
 }
-
-fn string_value(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::String(text) if !text.trim().is_empty() => Some(text.to_string()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-    })
-}
-
-fn integer_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_i64(),
-            Value::String(text) => text.parse::<i64>().ok(),
-            _ => None,
-        })
-    })
-}
-
-fn number_value(value: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_f64(),
-            Value::String(text) => text.parse::<f64>().ok(),
-            _ => None,
-        })
-    })
-}
-
-fn status_codes(value: &Value) -> Vec<i64> {
-    for key in ["stl", "statusList"] {
-        if let Some(items) = value.get(key).and_then(Value::as_array) {
-            return items.iter().filter_map(|candidate| match candidate {
-                Value::Number(number) => number.as_i64(),
-                Value::String(text) => text.parse::<i64>().ok(),
-                Value::Object(_) => integer_value(candidate, &["st", "status", "i", "id"]),
-                _ => None,
-            }).collect();
-        }
-    }
-    Vec::new()
-}
-
-fn status_text(value: &Value) -> Option<String> {
-    string_value(value, &["stxt", "statusText", "status_text"])
-        .or_else(|| value.get("stl").and_then(Value::as_array).and_then(|items| {
-            let texts = items.iter().filter_map(|candidate| string_value(candidate, &["stxt", "txt", "text", "label", "name"])).collect::<Vec<_>>();
-            if texts.is_empty() { None } else { Some(texts.join(" · ")) }
-        }))
-}
-
 
 #[cfg(debug_assertions)]
 fn debug_status_payload(context: &str, player_id: &str, player_name: &str, value: &Value) {

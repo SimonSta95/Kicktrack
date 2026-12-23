@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { BrainCircuit } from "lucide-react";
 import { rebuildHistoricalModels, type HistoricalModelSummary } from "./historical-model-api";
+import { errorMessage } from "@/lib/error-message";
+import { formatNumber, formatRate } from "@/lib/format";
 import "./historical-model-button.css";
 
 export function HistoricalModelButton({ leagueId }: { leagueId: string }) {
@@ -20,7 +22,7 @@ export function HistoricalModelButton({ leagueId }: { leagueId: string }) {
       await queryClient.invalidateQueries();
       await queryClient.refetchQueries({ type: "active" });
     } catch (cause) {
-      setError(message(cause));
+      setError(errorMessage(cause, "Die Prognose konnte nicht neu geprüft werden."));
     } finally {
       setRunning(false);
     }
@@ -28,22 +30,12 @@ export function HistoricalModelButton({ leagueId }: { leagueId: string }) {
 
   return (
     <div className="historical-model-action">
-      <button type="button" onClick={rebuild} disabled={running} title="22U-Walk-forward-Backtest und Liga-Preislernen aus der gesamten Historie neu aufbauen">
+      <button type="button" className="page-button" onClick={rebuild} disabled={running} title="Prognose an allen gespeicherten Marktwerten neu prüfen">
         <BrainCircuit size={16} />
-        {running ? "Historie wird gelernt …" : "Modelle aus Historie"}
+        {running ? "Prognose wird geprüft …" : "Prognose neu prüfen"}
       </button>
-      {summary ? <span>{summary.evaluatedSamples.toLocaleString("de-DE")} Backtests · {rate(summary.directionHitRate)}</span> : null}
+      {summary ? <span>{formatNumber(summary.evaluatedSamples)} Tests · {formatRate(summary.directionHitRate)} richtige Richtung</span> : null}
       {error ? <span className="is-error">{error}</span> : null}
     </div>
   );
-}
-
-function rate(value: number | null) {
-  if (value == null) return "—";
-  const pct = Math.abs(value) <= 1 ? value * 100 : value;
-  return `${pct.toFixed(1)} % Direction`;
-}
-function message(error: unknown) {
-  if (typeof error === "object" && error && "message" in error && typeof (error as { message?: unknown }).message === "string") return (error as { message: string }).message;
-  return "Historische Modelle konnten nicht neu aufgebaut werden.";
 }

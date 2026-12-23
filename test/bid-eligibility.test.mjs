@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   calculateBidCapacity,
+  conspicuousBidExcess,
   evaluateBidEligibility,
   resolveBalanceAfterActiveBids,
 } from "../src/features/market/bid-eligibility.ts";
@@ -92,4 +93,11 @@ test("allows a valid bid exactly at the computed maximum", () => {
 
   assert.equal(result.allowed, true);
   assert.deepEqual(result.reasons, []);
+});
+
+test("asks for confirmation only far above market value and asking price", () => {
+  assert.equal(conspicuousBidExcess(12_000_000, 10_000_000, 10_000_000), null);
+  assert.equal(conspicuousBidExcess(15_000_000, 10_000_000, 10_000_000), 0.5);
+  assert.equal(conspicuousBidExcess(15_000_000, 10_000_000, 15_000_000), null);
+  assert.equal(conspicuousBidExcess(15_000_000, null, null), null);
 });

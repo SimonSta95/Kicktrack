@@ -40,3 +40,10 @@ secrets*
 
 # Local release/review artifacts
 KickTrack-*.zip
+
+# Kickbase fonts and logos and club logos belong to their owners.
+# Every developer adds them locally, see src/assets/branding/README.md.
+/src/assets/fonts/
+/src/assets/teams/
+/public/branding/
+/src-tauri/assets/branding/

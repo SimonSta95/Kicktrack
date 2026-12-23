@@ -1,4 +1,6 @@
 use super::error::CommandError;
+use super::json::*;
+use super::player_fields::{status_codes, status_text};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -176,44 +178,6 @@ pub fn parse_player_detail(value: &Value, player_id: &str) -> Result<PlayerDetai
         status: integer_value(root, &["st", "status"]),
         status_list: status_codes(root),
         status_text: status_text(root),
-    })
-}
-
-fn status_codes(value: &Value) -> Vec<i64> {
-    for key in ["stl", "statusList"] {
-        if let Some(items) = value.get(key).and_then(Value::as_array) {
-            return items
-                .iter()
-                .filter_map(|candidate| match candidate {
-                    Value::Number(number) => number.as_i64(),
-                    Value::String(text) => text.parse::<i64>().ok(),
-                    Value::Object(_) => integer_value(candidate, &["st", "status", "i", "id"]),
-                    _ => None,
-                })
-                .collect();
-        }
-    }
-    Vec::new()
-}
-
-fn status_text(value: &Value) -> Option<String> {
-    string_value(value, &["stxt", "statusText", "status_text"]).or_else(|| {
-        value
-            .get("stl")
-            .and_then(Value::as_array)
-            .and_then(|items| {
-                let texts = items
-                    .iter()
-                    .filter_map(|candidate| {
-                        string_value(candidate, &["stxt", "txt", "text", "label", "name"])
-                    })
-                    .collect::<Vec<_>>();
-                if texts.is_empty() {
-                    None
-                } else {
-                    Some(texts.join(" · "))
-                }
-            })
     })
 }
 
@@ -467,47 +431,6 @@ fn collect_scoring_events(
 
 fn looks_like_id(value: &str) -> bool {
     !value.is_empty() && value.chars().all(|c| c.is_ascii_digit() || c == '-')
-}
-fn string_value(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|v| match v {
-            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
-        })
-    })
-}
-fn integer_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|v| match v {
-            Value::Number(n) => n.as_i64().or_else(|| integral_f64(n.as_f64()?)),
-            Value::String(s) => s
-                .parse::<i64>()
-                .ok()
-                .or_else(|| s.parse::<f64>().ok().and_then(integral_f64)),
-            _ => None,
-        })
-    })
-}
-fn integral_f64(value: f64) -> Option<i64> {
-    if value.is_finite()
-        && value.fract() == 0.0
-        && value >= i64::MIN as f64
-        && value <= i64::MAX as f64
-    {
-        Some(value as i64)
-    } else {
-        None
-    }
-}
-fn number_value(value: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|v| match v {
-            Value::Number(n) => n.as_f64(),
-            Value::String(s) => s.parse().ok(),
-            _ => None,
-        })
-    })
 }
 
 #[cfg(test)]

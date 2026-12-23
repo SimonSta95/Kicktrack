@@ -1,0 +1,49 @@
+.prediction-report { width: 660px; }
+.prediction-report__header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 17px;
+  border-bottom: 1px solid var(--border);
+}
+.prediction-report__header h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: 400;
+  line-height: .95;
+}
+.prediction-report__header p { margin: 7px 0 0; color: var(--kb-light-grey); font-size: 13px; }
+.prediction-report__body { min-height: 0; padding: 18px 24px 28px; overflow-y: auto; }
+.prediction-report__note { margin: 10px 0 0; color: var(--kb-light-grey); font-size: 13px; line-height: 1.5; }
+.prediction-report h3 { margin: 24px 0 8px; color: var(--kb-white); font-size: 14px; font-weight: 700; }
+.prediction-report table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.prediction-report th {
+  padding: 0 8px 7px;
+  border-bottom: 1px solid var(--border);
+  color: var(--kb-light-grey);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.prediction-report td { height: 36px; padding: 4px 8px; border-bottom: 1px solid rgba(222, 228, 236, .07); font-variant-numeric: tabular-nums; }
+.prediction-report .is-number { text-align: right; white-space: nowrap; }
+.prediction-report td button {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--kb-white);
+  font: 700 13px var(--font-ui);
+  text-align: left;
+}
+.prediction-report td button:hover { text-decoration: underline; }
+.prediction-report__rate { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.prediction-report__rate i { width: 150px; height: 8px; border-radius: 4px; background: rgba(222, 228, 236, .1); overflow: hidden; }
+.prediction-report__rate b { display: block; height: 100%; border-radius: 4px; background: #4d90e0; }
+.prediction-report__hit,
+.prediction-report__miss { display: inline-flex; align-items: center; gap: 5px; }
+.prediction-report__hit svg { color: var(--positive); }
+.prediction-report__miss svg { color: var(--negative); }

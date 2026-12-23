@@ -1,0 +1,19 @@
+.table-sort {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.table-sort svg { flex: 0 0 auto; }
+.table-sort:disabled { cursor: default; }
+.table-sort:not(:disabled):hover { color: var(--foreground); }
+.table-sort__idle { opacity: .45; }

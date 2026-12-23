@@ -32,6 +32,7 @@ pub async fn login(
         refresh_after_epoch: Some(default_refresh_after_epoch()),
     };
 
+    let _session_change = state.lock_session_changes().await;
     if remember {
         let persisted = PersistedAuth {
             session: session.clone(),
@@ -89,7 +90,15 @@ pub async fn session_status(state: State<'_, AppState>) -> Result<SessionStatus,
 }
 
 #[tauri::command]
-pub fn logout(state: State<'_, AppState>) -> Result<(), CommandError> {
+pub async fn logout(state: State<'_, AppState>) -> Result<(), CommandError> {
     state.clear_memory_session()?;
-    clear_persisted_auth()
+    // A renewal that already started may still store its session. Wait for it,
+    // then remove everything it wrote.
+    let _session_change = state.lock_session_changes().await;
+    state.clear_memory_session()?;
+    tauri::async_runtime::spawn_blocking(clear_persisted_auth)
+        .await
+        .map_err(|_| {
+            CommandError::internal("Die gespeicherte Session konnte nicht entfernt werden.")
+        })?
 }

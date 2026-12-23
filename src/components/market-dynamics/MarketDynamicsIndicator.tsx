@@ -1,91 +1,40 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  IconActivity,
-  IconArrowDown,
-  IconArrowDownRight,
-  IconArrowRight,
-  IconArrowUp,
-  IconArrowUpRight,
-  IconChevronsDown,
-  IconChevronsUp,
-  IconArrowElbowRight,
-} from "@tabler/icons-react";
-import type { MarketDynamics, MarketDynamicsCode } from "../../features/analytics/player-analytics";
-import { getInwardFloatingPosition } from "../../lib/floating-position";
+import type { MarketDynamics } from "../../features/analytics/player-analytics";
+import { useFloatingPanel } from "@/hooks/use-floating-panel";
+import { TrendGlyph } from "./TrendGlyph";
 import "./market-dynamics.css";
-
 
 type Props = {
   dynamics: MarketDynamics | undefined;
   detail?: boolean;
 };
 
-const ICONS: Record<MarketDynamicsCode, typeof IconActivity> = {
-  ACCELERATING_UP: IconChevronsUp,
-  STABLE_UP: IconArrowUp,
-  SLOWING_UP: IconArrowUpRight,
-  TURNING_UP: IconArrowElbowRight,
-  TURNING_DOWN: IconArrowElbowRight,
-  SIDEWAYS: IconArrowRight,
-  RECOVERING: IconArrowDownRight,
-  STABLE_DOWN: IconArrowDown,
-  ACCELERATING_DOWN: IconChevronsDown,
-  UNKNOWN: IconActivity,
-};
-
-export function MarketDynamicsGlyph({ dynamics, size = 18 }: { dynamics: MarketDynamics | undefined; size?: number }) {
-  const value = dynamics ?? fallbackDynamics();
-  const Icon = ICONS[value.code];
-  const style = value.code === "TURNING_DOWN" ? { transform: "scaleY(-1)" } : undefined;
-  return <Icon size={size} stroke={2.2} style={style} aria-hidden />;
-}
-
 export function MarketDynamicsIndicator({ dynamics, detail = false }: Props) {
   const value = dynamics ?? fallbackDynamics();
   const [open, setOpen] = useState(false);
   const [locked, setLocked] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const update = () => {
-      const trigger = triggerRef.current?.getBoundingClientRect();
-      const popover = popoverRef.current?.getBoundingClientRect();
-      if (!trigger || !popover) return;
-      setPosition(getInwardFloatingPosition(trigger, popover, { margin: 12, gap: 8 }));
-    };
-    const frame = window.requestAnimationFrame(update);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-    };
-  }, [open]);
+  const { triggerRef, panelRef, panelStyle } = useFloatingPanel(open);
 
   if (detail) {
     return (
       <span className={`market-dynamics market-dynamics--detail tone-${value.tone}`}>
-        <MarketDynamicsGlyph dynamics={value} size={20} />
+        <TrendGlyph code={value.code} size={20} />
         <span>{value.label}</span>
       </span>
     );
   }
 
   const popover = open ? (
-    <div ref={popoverRef} className="market-dynamics-popover" style={position} role="dialog" aria-label="Marktwert-Dynamik">
+    <div ref={panelRef} className="market-dynamics-popover" style={panelStyle} role="dialog" aria-label="Marktwert-Dynamik">
       <div className="market-dynamics-popover__head">
-        <span className={`market-dynamics__icon tone-${value.tone}`}><MarketDynamicsGlyph dynamics={value} size={20} /></span>
+        <span className={`market-dynamics__icon tone-${value.tone}`}><TrendGlyph code={value.code} size={20} /></span>
         <div><small>MW-Dynamik</small><strong>{value.label}</strong></div>
       </div>
       <p>{value.reason}</p>
       {value.recentSteps.length ? (
         <div className="market-dynamics-popover__steps">
-          <small>Letzte Refreshes</small>
+          <small>Letzte Marktwert-Updates</small>
           <div>{value.recentSteps.slice(-5).map((step, index) => <span className={step > 0 ? "is-positive" : step < 0 ? "is-negative" : ""} key={`${step}-${index}`}>{formatStep(step)}</span>)}</div>
         </div>
       ) : null}
@@ -113,7 +62,7 @@ export function MarketDynamicsIndicator({ dynamics, detail = false }: Props) {
           });
         }}
       >
-        <MarketDynamicsGlyph dynamics={value} size={18} />
+        <TrendGlyph code={value.code} size={18} />
       </button>
       {popover ? createPortal(popover, document.body) : null}
     </>

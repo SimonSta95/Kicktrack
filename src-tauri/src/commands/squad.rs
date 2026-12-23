@@ -6,9 +6,11 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::{
-    db::{bytes_data_url, file_data_url, KickTrackDatabase},
+    db::{bytes_data_url, file_data_url, KickTrackDatabase, PlayerReference},
     kickbase::{
         error::CommandError,
+        json::{integer_value, list_items, string_value},
+        player_fields::separate_first_name,
         squad::{parse_squad, parse_team_logos, SquadResponse},
         validation::api_id,
     },
@@ -32,6 +34,15 @@ pub struct NextFixture {
 pub struct NextMatchdayResponse {
     pub day_number: Option<i64>,
     pub fixtures: Vec<NextFixture>,
+    /// First kickoff of every matchday of the season.
+    pub matchday_starts: Vec<MatchdayStart>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchdayStart {
+    pub day_number: i64,
+    pub kickoff: String,
 }
 
 #[tauri::command]
@@ -63,19 +74,25 @@ fn parse_next_matchday(payload: &Value) -> NextMatchdayResponse {
     let days = payload
         .get("it")
         .and_then(Value::as_array)
-        .or_else(|| payload.as_array());
+        .or_else(|| payload.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
 
-    let Some(days) = days else {
-        return NextMatchdayResponse {
-            day_number: None,
-            fixtures: Vec::new(),
-        };
-    };
-
-    // Kickbase has shipped both `it` and `ms` as the match collection in this
-    // resource. Prefer the first matchday that still contains a planned/live
-    // match. This also keeps partially played matchdays visible until complete.
-    let selected = days.iter().find(|day| {
+    // A match that was postponed must not keep its old matchday on screen, so
+    // the search starts at the last matchday that is mostly finished. Partially
+    // played matchdays stay visible until complete.
+    let current = days
+        .iter()
+        .rposition(|day| {
+            let matches = day_matches(day).map(Vec::as_slice).unwrap_or_default();
+            let finished = matches
+                .iter()
+                .filter(|fixture| match_status(fixture) == Some(2))
+                .count();
+            finished * 2 > matches.len()
+        })
+        .unwrap_or(0);
+    let selected = days[current.min(days.len())..].iter().find(|day| {
         day_matches(day).is_some_and(|matches| {
             matches
                 .iter()
@@ -83,24 +100,33 @@ fn parse_next_matchday(payload: &Value) -> NextMatchdayResponse {
         })
     });
 
-    let Some(day) = selected else {
-        return NextMatchdayResponse {
-            day_number: None,
-            fixtures: Vec::new(),
-        };
-    };
-
-    let day_number = int_value(day, &["day", "dn", "dayNumber"]);
-    let fixtures = day_matches(day)
-        .into_iter()
-        .flatten()
-        .filter_map(parse_fixture)
-        .collect();
-
     NextMatchdayResponse {
-        day_number,
-        fixtures,
+        day_number: selected.and_then(matchday_number),
+        fixtures: selected
+            .and_then(day_matches)
+            .into_iter()
+            .flatten()
+            .filter_map(parse_fixture)
+            .collect(),
+        matchday_starts: days
+            .iter()
+            .filter_map(|day| {
+                Some(MatchdayStart {
+                    day_number: matchday_number(day)?,
+                    // Kickbase sends UTC times in one format, so they sort as text.
+                    kickoff: day_matches(day)?.iter().filter_map(match_kickoff).min()?,
+                })
+            })
+            .collect(),
     }
+}
+
+fn matchday_number(day: &Value) -> Option<i64> {
+    integer_value(day, &["day", "dn", "dayNumber"])
+}
+
+fn match_kickoff(fixture: &Value) -> Option<String> {
+    string_value(fixture, &["dt", "md", "date", "kickoff"])
 }
 
 fn day_matches(day: &Value) -> Option<&Vec<Value>> {
@@ -111,32 +137,22 @@ fn day_matches(day: &Value) -> Option<&Vec<Value>> {
 }
 
 fn match_status(fixture: &Value) -> Option<i64> {
-    int_value(fixture, &["st", "status"])
+    integer_value(fixture, &["st", "status"])
 }
 
 fn parse_fixture(fixture: &Value) -> Option<NextFixture> {
-    let home_team_id = scalar_string(fixture, &["t1", "t1i", "homeTeamId", "home_team_id"])?;
-    let away_team_id = scalar_string(fixture, &["t2", "t2i", "awayTeamId", "away_team_id"])?;
+    let home_team_id = string_value(fixture, &["t1", "t1i", "homeTeamId", "home_team_id"])?;
+    let away_team_id = string_value(fixture, &["t2", "t2i", "awayTeamId", "away_team_id"])?;
 
     Some(NextFixture {
-        match_id: scalar_string(fixture, &["mi", "id", "matchId"]).unwrap_or_default(),
+        match_id: string_value(fixture, &["mi", "id", "matchId"]).unwrap_or_default(),
         home_team_id,
         away_team_id,
-        home_team_name: scalar_string(fixture, &["t1sy", "t1n", "homeTeamName", "home_team_name"])
+        home_team_name: string_value(fixture, &["t1sy", "t1n", "homeTeamName", "home_team_name"])
             .unwrap_or_else(|| "Heimteam".to_string()),
-        away_team_name: scalar_string(fixture, &["t2sy", "t2n", "awayTeamName", "away_team_name"])
+        away_team_name: string_value(fixture, &["t2sy", "t2n", "awayTeamName", "away_team_name"])
             .unwrap_or_else(|| "Auswärtsteam".to_string()),
-        kickoff: scalar_string(fixture, &["dt", "md", "date", "kickoff"]),
-    })
-}
-
-fn int_value(value: &Value, keys: &[&str]) -> Option<i64> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::Number(number) => number.as_i64(),
-            Value::String(text) => text.parse::<i64>().ok(),
-            _ => None,
-        })
+        kickoff: match_kickoff(fixture),
     })
 }
 
@@ -153,7 +169,6 @@ pub async fn league_squad(
         .await?;
 
     let mut squad = parse_squad(&payload)?;
-    let mut db = KickTrackDatabase::open_default()?;
 
     // Logo mapping is additive. If Kickbase changes this auxiliary endpoint,
     // the squad itself still loads and falls back to already cached logo data.
@@ -164,7 +179,7 @@ pub async fn league_squad(
     {
         let logo_map = parse_team_logos(&team_payload);
         if !logo_map.is_empty() {
-            if let Err(error) = db.upsert_team_logos(&logo_map) {
+            if let Err(error) = KickTrackDatabase::open_default()?.upsert_team_logos(&logo_map) {
                 #[cfg(debug_assertions)]
                 crate::kt_debug!(
                     "[KickTrack][DEBUG][squad:logos] cache metadata write failed: {:?}",
@@ -182,36 +197,20 @@ pub async fn league_squad(
         .iter()
         .map(|player| player.id.clone())
         .collect::<Vec<_>>();
-    for player in &squad.players {
-        let full_name = player.first_name.as_deref().map(|first| {
-            let first = first.trim();
-            if first.is_empty()
-                || player
-                    .name
-                    .to_lowercase()
-                    .starts_with(&format!("{} ", first.to_lowercase()))
-            {
-                player.name.clone()
-            } else {
-                format!("{first} {}", player.name)
-            }
-        });
-        let position = match &player.position {
-            crate::kickbase::squad::PlayerPosition::Goalkeeper => "TW",
-            crate::kickbase::squad::PlayerPosition::Defender => "ABW",
-            crate::kickbase::squad::PlayerPosition::Midfielder => "MF",
-            crate::kickbase::squad::PlayerPosition::Forward => "ST",
-            crate::kickbase::squad::PlayerPosition::Unknown => "UNKNOWN",
-        };
-        db.upsert_player_reference(
-            &player.id,
-            &player.name,
-            full_name.as_deref(),
-            player.team_id.as_deref(),
-            Some(position),
-        )?;
-    }
-    drop(db);
+    let references = squad
+        .players
+        .iter()
+        .map(|player| {
+            PlayerReference::from_live(
+                &player.id,
+                &player.name,
+                player.first_name.as_deref(),
+                player.team_id.as_deref(),
+                &player.position,
+            )
+        })
+        .collect::<Vec<_>>();
+    KickTrackDatabase::open_default()?.upsert_player_references(&references)?;
 
     // Incremental auto-sync: only newly seen/missing player IDs reach FotMob.
     // Cached, rejected and manual-review mappings are skipped by the DB query.
@@ -241,9 +240,9 @@ pub async fn league_squad(
     for player in &mut squad.players {
         let enrichment = db.player_enrichment(&player.id, player.team_id.as_deref())?;
         if player.first_name.is_none() {
-            player.first_name = sanitize_first_name(enrichment.first_name.clone(), &player.name);
+            player.first_name = separate_first_name(enrichment.first_name.clone(), &player.name);
         } else {
-            player.first_name = sanitize_first_name(player.first_name.take(), &player.name);
+            player.first_name = separate_first_name(player.first_name.take(), &player.name);
         }
         player.club_name = enrichment.club_name;
         player.portrait_data_url = enrichment.portrait_data_url;
@@ -321,7 +320,7 @@ pub async fn league_squad(
                         .get(&player.id)
                         .cloned()
                         .flatten()
-                        .and_then(|first| sanitize_first_name(Some(first), &player.name));
+                        .and_then(|first| separate_first_name(Some(first), &player.name));
                 }
             }
         }
@@ -331,49 +330,15 @@ pub async fn league_squad(
 }
 
 fn competition_first_names(payload: &Value) -> HashMap<String, Option<String>> {
-    let items = payload
-        .get("it")
-        .and_then(Value::as_array)
-        .or_else(|| payload.as_array());
-    let Some(items) = items else {
-        return HashMap::new();
-    };
-
-    items
+    list_items(payload)
         .iter()
         .filter_map(|item| {
-            let id = scalar_string(item, &["i", "pi", "id"])?;
-            let display = scalar_string(item, &["n", "pn", "name"]).unwrap_or_default();
-            let first = scalar_string(item, &["fn", "firstName"]);
-            Some((id, sanitize_first_name(first, &display)))
+            let id = string_value(item, &["i", "pi", "id"])?;
+            let display = string_value(item, &["n", "pn", "name"]).unwrap_or_default();
+            let first = string_value(item, &["fn", "firstName"]);
+            Some((id, separate_first_name(first, &display)))
         })
         .collect()
-}
-
-fn scalar_string(value: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        value.get(*key).and_then(|candidate| match candidate {
-            Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
-            Value::Number(number) => Some(number.to_string()),
-            _ => None,
-        })
-    })
-}
-
-fn sanitize_first_name(first_name: Option<String>, display_name: &str) -> Option<String> {
-    let first = first_name?.trim().to_string();
-    if first.is_empty() {
-        return None;
-    }
-    let display = display_name.trim();
-    if display.eq_ignore_ascii_case(&first)
-        || display
-            .to_lowercase()
-            .starts_with(&format!("{} ", first.to_lowercase()))
-    {
-        return None;
-    }
-    Some(first)
 }
 
 #[cfg(test)]
@@ -427,5 +392,61 @@ mod next_matchday_tests {
             result.fixtures[0].kickoff.as_deref(),
             Some("2026-09-18T18:30:00Z")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_next_matchday;
+    use serde_json::{json, Value};
+
+    fn day(number: i64, matches: &[(i64, &str)]) -> Value {
+        let matches: Vec<Value> = matches
+            .iter()
+            .map(|(status, kickoff)| json!({"t1": "2", "t2": "3", "st": status, "dt": kickoff}))
+            .collect();
+        json!({"day": number, "it": matches})
+    }
+
+    #[test]
+    fn keeps_a_running_matchday_and_reports_every_start() {
+        let result = parse_next_matchday(&json!({"it": [
+            day(1, &[(2, "2026-08-28T18:30:00Z")]),
+            day(2, &[(0, "2026-09-05T13:30:00Z"), (2, "2026-09-04T18:30:00Z")]),
+            day(3, &[(0, "2026-09-11T18:30:00Z")]),
+        ]}));
+        assert_eq!(result.day_number, Some(2));
+        assert_eq!(result.fixtures.len(), 2);
+        let starts: Vec<_> = result
+            .matchday_starts
+            .iter()
+            .map(|start| start.kickoff.as_str())
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                "2026-08-28T18:30:00Z",
+                "2026-09-04T18:30:00Z",
+                "2026-09-11T18:30:00Z"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_postponed_match_does_not_hold_back_the_next_matchday() {
+        let played = (2, "2026-09-04T18:30:00Z");
+        let result = parse_next_matchday(&json!({"it": [
+            day(1, &[(0, "2026-10-20T18:30:00Z"), played, played]),
+            day(2, &[played, played]),
+            day(3, &[(0, "2026-09-11T18:30:00Z")]),
+        ]}));
+        assert_eq!(result.day_number, Some(3));
+    }
+
+    #[test]
+    fn survives_a_season_without_open_matches() {
+        assert_eq!(parse_next_matchday(&json!({})).day_number, None);
+        let over = json!({"it": [day(34, &[(2, "2027-05-22T13:30:00Z")])]});
+        assert_eq!(parse_next_matchday(&over).day_number, None);
     }
 }

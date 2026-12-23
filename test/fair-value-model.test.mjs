@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFairValueModel } from "../src/features/fair-value/fair-value-model.ts";
+import { buildFairValueModel, estimateFairValue } from "../src/features/fair-value/fair-value-model.ts";
+import { filterFairValuePlayers } from "../src/features/fair-value/filter-fair-value.ts";
 
 function player(position, points, index, games = 8) {
   const x = points / 100;
@@ -53,4 +54,41 @@ test("excludes rotation players from the fitted cohort", () => {
 
 test("does not publish a curve for an undersized cohort", () => {
   assert.equal(buildFairValueModel(Array.from({ length: 20 }, (_, index) => player((index % 4) + 1, 60 + index, index))), null);
+});
+
+test("Mein Kader uses squad membership for rated players, including own listings", () => {
+  const players = Array.from({ length: 40 }, (_, i) => player(i % 4 + 1, 50 + i * 3, i));
+  const [own, listed, injured, other] = players;
+  listed.onMarket = true;
+  injured.status = 2;
+  other.ownerIsSelf = true;
+  const model = buildFairValueModel(players);
+  assert.ok(model);
+  const filters = {
+    scope: "mine", position: 0, fitOnly: true, rating: "all",
+    ownPlayerIds: new Set([own.playerId, listed.playerId, injured.playerId]),
+  };
+  const ids = (overrides = {}) => filterFairValuePlayers(model.players, { ...filters, ...overrides })
+    .map((entry) => entry.playerId).sort();
+  assert.deepEqual(ids(), [own.playerId, listed.playerId].sort());
+  assert.deepEqual(ids({ fitOnly: false }), [...filters.ownPlayerIds].sort());
+  assert.deepEqual(ids({ position: listed.position }), [listed.playerId]);
+  assert.deepEqual(ids({ ownPlayerIds: new Set() }), []);
+  assert.deepEqual(ids({ scope: "market" }), [listed.playerId]);
+  assert.equal(ids({ scope: "all" }).length, 39);
+});
+
+test("rates single players with the same model as the fair-value page", () => {
+  const regulars = Array.from({ length: 40 }, (_, index) => player((index % 4) + 1, 50 + index * 3, index));
+  const model = buildFairValueModel(regulars);
+  const rated = model.players[0];
+  const same = estimateFairValue(model, rated);
+  assert.deepEqual([same.fairValue, same.gap, same.rating, same.reliable], [rated.fairValue, rated.gap, rated.rating, true]);
+
+  const cheap = estimateFairValue(model, { ...rated, marketValue: rated.fairValue / 2 });
+  assert.equal(cheap.rating, "cheap");
+  assert.ok(Math.abs(cheap.gap + 0.5) < 0.001);
+  assert.equal(estimateFairValue(model, { ...rated, totalPoints: rated.averagePoints }).reliable, false);
+  assert.equal(estimateFairValue(model, { ...rated, averagePoints: null }), null);
+  assert.equal(estimateFairValue(null, rated), null);
 });
