@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1412" width="1200" height="1412" role="img" aria-labelledby="titel beschreibung">
+  <title id="titel">KickTrack: technischer Überblick</title>
+  <desc id="beschreibung">Die Oberfläche spricht über Tauri IPC mit dem Rust-Backend. Das Backend fragt Kickbase und FotMob über HTTPS ab und speichert Daten lokal. Darunter stehen die Abläufe beim Laden eines Spielers und beim Abgeben eines Gebots.</desc>
+  <style>
+    text { font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; fill: #dee4ec; }
+    .title { font-size: 46px; font-weight: 800; letter-spacing: -1px; }
+    .accent { fill: #ff4600; }
+    .lead { font-size: 20px; fill: #a8adb4; }
+    .h2 { font-size: 23px; font-weight: 700; }
+    .h3 { font-size: 18px; font-weight: 650; }
+    .p { font-size: 16px; fill: #a8adb4; }
+    .tag { font-size: 16.5px; font-weight: 600; }
+    .label { font-size: 16px; font-weight: 650; }
+    .small { font-size: 15px; }
+    .mono { font-family: Consolas, Menlo, monospace; font-size: 15px; fill: #a8adb4; }
+    .chiptext { font-size: 16px; font-weight: 600; }
+    .num { font-size: 16px; font-weight: 700; fill: #131417; }
+    .bg { fill: #131417; }
+    .panel { fill: #1a1c20; stroke-width: 1.5; }
+    .card { fill: #24272c; }
+    .chip { fill: #1a1c20; stroke: #3a3e45; }
+    .panel.ui { stroke: #3f7fc4; } .panel.be { stroke: #d6470f; } .panel.ext { stroke: #5b616b; } .panel.db { stroke: #2f9468; }
+    .dot.ui { fill: #6db3ff; } .dot.be { fill: #ff7a45; }
+    .bar { fill: #3ecf8e; }
+    .bar.grey { fill: #5b616b; }
+    .rail { stroke: #3a3e45; stroke-width: 2; fill: none; }
+    .line { fill: none; stroke-width: 2.5; }
+    .line.ask { stroke: #ff7a45; } .line.ans { stroke: #6db3ff; }
+    .ask-t { fill: #ff7a45; } .ans-t { fill: #6db3ff; }
+  </style>
+  <defs>
+    <marker id="ask" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff7a45"/></marker>
+    <marker id="ans" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6db3ff"/></marker>
+  </defs>
+  <rect class="bg" width="1200" height="1412" rx="20"/>
+
+  <!-- Kopf -->
+  <text class="title" x="40" y="80">Kick<tspan class="accent">Track</tspan></text>
+  <text class="lead" x="40" y="114">So arbeitet die App: Aufbau, Datenspeicher und Abläufe</text>
+  <rect class="chip" x="1074" y="52" width="86" height="36" rx="18"/>
+  <text class="chiptext" x="1117.0" y="76" text-anchor="middle">SQLite</text>
+  <rect class="chip" x="994" y="52" width="70" height="36" rx="18"/>
+  <text class="chiptext" x="1029.0" y="76" text-anchor="middle">Rust</text>
+  <rect class="chip" x="894" y="52" width="90" height="36" rx="18"/>
+  <text class="chiptext" x="939.0" y="76" text-anchor="middle">Tauri 2</text>
+  <rect class="chip" x="762" y="52" width="122" height="36" rx="18"/>
+  <text class="chiptext" x="823.0" y="76" text-anchor="middle">TypeScript</text>
+  <rect class="chip" x="648" y="52" width="104" height="36" rx="18"/>
+  <text class="chiptext" x="700.0" y="76" text-anchor="middle">React 19</text>
+
+  <!-- Oberfläche -->
+  <rect class="panel ui" x="40" y="150" width="310" height="396" rx="14"/>
+  <text class="h2" x="62" y="188">Oberfläche</text>
+  <text class="p" x="62" y="214">React und TypeScript</text>
+  <rect class="card" x="60" y="234" width="130" height="36" rx="8"/>
+  <text class="tag" x="74" y="258">Übersicht</text>
+  <rect class="card" x="198" y="234" width="130" height="36" rx="8"/>
+  <text class="tag" x="212" y="258">Kader</text>
+  <rect class="card" x="60" y="278" width="130" height="36" rx="8"/>
+  <text class="tag" x="74" y="302">Planer</text>
+  <rect class="card" x="198" y="278" width="130" height="36" rx="8"/>
+  <text class="tag" x="212" y="302">Liga</text>
+  <rect class="card" x="60" y="322" width="130" height="36" rx="8"/>
+  <text class="tag" x="74" y="346">Live</text>
+  <rect class="card" x="198" y="322" width="130" height="36" rx="8"/>
+  <text class="tag" x="212" y="346">Markt</text>
+  <rect class="card" x="60" y="366" width="130" height="36" rx="8"/>
+  <text class="tag" x="74" y="390">Merkliste</text>
+  <rect class="card" x="198" y="366" width="130" height="36" rx="8"/>
+  <text class="tag" x="212" y="390">Fair Value</text>
+  <rect class="card" x="60" y="410" width="268" height="36" rx="8"/>
+  <text class="tag" x="74" y="434">Gegnerstärke</text>
+  <text class="p" x="62" y="482">Berechnet hier: Fair Value,</text>
+  <text class="p" x="62" y="504">Gegnerstärke und beste Elf</text>
+
+  <!-- Backend -->
+  <rect class="panel be" x="450" y="150" width="320" height="396" rx="14"/>
+  <text class="h2" x="472" y="188">Backend</text>
+  <text class="p" x="472" y="214">Rust und Tauri</text>
+  <rect class="card" x="470" y="234" width="280" height="66" rx="10"/>
+  <text class="h3" x="488" y="264">Befehle</text>
+  <text class="p" x="488" y="288">Prüfen jede Eingabe</text>
+  <rect class="card" x="470" y="308" width="280" height="66" rx="10"/>
+  <text class="h3" x="488" y="338">Auswertung</text>
+  <text class="p" x="488" y="362">Prognose und Handelsbilanz</text>
+  <rect class="card" x="470" y="382" width="280" height="66" rx="10"/>
+  <text class="h3" x="488" y="412">Kickbase-Zugriff</text>
+  <text class="p" x="488" y="436">Anmeldung und Anfragen</text>
+  <rect class="card" x="470" y="456" width="280" height="66" rx="10"/>
+  <text class="h3" x="488" y="486">Datenbank</text>
+  <text class="p" x="488" y="510">Alle Lese- und Schreibzugriffe</text>
+
+  <!-- Externe Dienste -->
+  <rect class="panel ext" x="870" y="150" width="290" height="396" rx="14"/>
+  <text class="h2" x="892" y="188">Internet</text>
+  <text class="p" x="892" y="214">Externe Dienste</text>
+  <rect class="card" x="890" y="234" width="250" height="196" rx="10"/>
+  <text class="h3" x="908" y="264">Kickbase</text>
+  <text class="p" x="908" y="288">Inoffizielle API</text>
+  <rect class="bar grey" x="908" y="312" width="3" height="22" rx="1.5"/>
+  <text class="p" x="922" y="329">Kader, Markt, Gebote</text>
+  <rect class="bar grey" x="908" y="346" width="3" height="22" rx="1.5"/>
+  <text class="p" x="922" y="363">Liga und Live-Punkte</text>
+  <rect class="bar grey" x="908" y="380" width="3" height="22" rx="1.5"/>
+  <text class="p" x="922" y="397">Spielplan, Marktwerte</text>
+  <rect class="card" x="890" y="442" width="250" height="80" rx="10"/>
+  <text class="h3" x="908" y="472">FotMob</text>
+  <text class="p" x="908" y="496">Fehlende Spielerbilder</text>
+
+  <!-- Verbindungen -->
+  <text class="label" x="400.0" y="290" text-anchor="middle">Tauri IPC</text>
+  <path class="line ask" d="M358 310H438" marker-end="url(#ask)"/>
+  <path class="line ans" d="M442 334H362" marker-end="url(#ans)"/>
+  <text class="small ask-t" x="400.0" y="362" text-anchor="middle">Anfrage</text>
+  <text class="small ans-t" x="400.0" y="382" text-anchor="middle">Antwort</text>
+  <text class="label" x="820.0" y="290" text-anchor="middle">HTTPS</text>
+  <path class="line ask" d="M778 310H858" marker-end="url(#ask)"/>
+  <path class="line ans" d="M862 334H782" marker-end="url(#ans)"/>
+  <text class="small ask-t" x="820.0" y="362" text-anchor="middle">Anfrage</text>
+  <text class="small ans-t" x="820.0" y="382" text-anchor="middle">Antwort</text>
+  <path class="line ask" d="M598 554V588" marker-end="url(#ask)"/>
+  <path class="line ans" d="M622 588V554" marker-end="url(#ans)"/>
+
+  <!-- Lokaler Speicher -->
+  <rect class="panel db" x="40" y="596" width="1120" height="286" rx="14"/>
+  <text class="h2" x="62" y="634">Auf deinem PC</text>
+  <text class="p" x="62" y="660">Historie, Bilder und Anmeldung bleiben lokal gespeichert</text>
+  <rect class="card" x="60" y="678" width="700" height="184" rx="10"/>
+  <text class="h3" x="78" y="708">SQLite-Datenbank</text>
+  <text class="mono" x="742" y="708" text-anchor="end">kicktrack.db</text>
+  <rect class="bar" x="78" y="726" width="3" height="46" rx="1.5"/>
+  <text class="tag" x="92" y="744">Marktwerte</text>
+  <text class="p" x="92" y="767">ein Wert je Tag</text>
+  <rect class="bar" x="304" y="726" width="3" height="46" rx="1.5"/>
+  <text class="tag" x="318" y="744">Transfers</text>
+  <text class="p" x="318" y="767">Käufe und Verkäufe</text>
+  <rect class="bar" x="530" y="726" width="3" height="46" rx="1.5"/>
+  <text class="tag" x="544" y="744">Prognosen</text>
+  <text class="p" x="544" y="767">mit echtem Ergebnis</text>
+  <rect class="bar" x="78" y="792" width="3" height="46" rx="1.5"/>
+  <text class="tag" x="92" y="810">Spieler</text>
+  <text class="p" x="92" y="833">und ihre Vereine</text>
+  <rect class="bar" x="304" y="792" width="3" height="46" rx="1.5"/>
+  <text class="tag" x="318" y="810">Merkliste</text>
+  <text class="p" x="318" y="833">und Hinweise</text>
+  <rect class="bar" x="530" y="792" width="3" height="46" rx="1.5"/>
+  <text class="tag" x="544" y="810">Ligaverlauf</text>
+  <text class="p" x="544" y="833">Rang und Teamwert</text>
+  <rect class="card" x="776" y="678" width="364" height="86" rx="10"/>
+  <text class="h3" x="794" y="708">Bilderordner</text>
+  <text class="p" x="794" y="732">Heruntergeladene Spielerbilder</text>
+  <rect class="card" x="776" y="776" width="364" height="86" rx="10"/>
+  <text class="h3" x="794" y="806">Windows-Anmeldespeicher</text>
+  <text class="p" x="794" y="830">Passwort nur bei Dauerlogin</text>
+
+  <!-- Ablauf Lesen -->
+  <rect class="panel ui" x="40" y="910" width="550" height="462" rx="14"/>
+  <text class="h2" x="62" y="948">Daten laden</text>
+  <text class="p" x="62" y="974">Beispiel: ein Spieler wird geöffnet</text>
+  <path class="rail" d="M82 1018V1322"/>
+  <circle class="dot ui" cx="82" cy="1018" r="17"/>
+  <text class="num" x="82" y="1024" text-anchor="middle">1</text>
+  <text class="h3" x="116" y="1016">Die Oberfläche fragt beim Backend an</text>
+  <text class="p" x="116" y="1039">Befehl player_detail mit Liga und Spieler</text>
+  <circle class="dot ui" cx="82" cy="1094" r="17"/>
+  <text class="num" x="82" y="1100" text-anchor="middle">2</text>
+  <text class="h3" x="116" y="1092">Das Backend prüft IDs und Anmeldung</text>
+  <text class="p" x="116" y="1115">Erst danach geht etwas an Kickbase</text>
+  <circle class="dot ui" cx="82" cy="1170" r="17"/>
+  <text class="num" x="82" y="1176" text-anchor="middle">3</text>
+  <text class="h3" x="116" y="1168">Kickbase liefert die aktuellen Daten</text>
+  <text class="p" x="116" y="1191">Punkte, Marktwerte und Transfers</text>
+  <circle class="dot ui" cx="82" cy="1246" r="17"/>
+  <text class="num" x="82" y="1252" text-anchor="middle">4</text>
+  <text class="h3" x="116" y="1244">SQLite ergänzt den Verlauf</text>
+  <text class="p" x="116" y="1267">Bei gleichem Tag zählt der Wert von Kickbase</text>
+  <circle class="dot ui" cx="82" cy="1322" r="17"/>
+  <text class="num" x="82" y="1328" text-anchor="middle">5</text>
+  <text class="h3" x="116" y="1320">Die Oberfläche zeigt das Ergebnis</text>
+  <text class="p" x="116" y="1343">Kennzahlen, Diagramme und Historie</text>
+
+  <!-- Ablauf Schreiben -->
+  <rect class="panel be" x="610" y="910" width="550" height="462" rx="14"/>
+  <text class="h2" x="632" y="948">Gebot abgeben</text>
+  <text class="p" x="632" y="974">Doppelt geprüft, höchstens einmal gesendet</text>
+  <path class="rail" d="M652 1018V1322"/>
+  <circle class="dot be" cx="652" cy="1018" r="17"/>
+  <text class="num" x="652" y="1024" text-anchor="middle">1</text>
+  <text class="h3" x="686" y="1016">Du gibst ein Gebot ein</text>
+  <text class="p" x="686" y="1039">Die Oberfläche prüft Kader, Limit und Marktwert</text>
+  <circle class="dot be" cx="652" cy="1094" r="17"/>
+  <text class="num" x="652" y="1100" text-anchor="middle">2</text>
+  <text class="h3" x="686" y="1092">Das Backend holt den aktuellen Stand</text>
+  <text class="p" x="686" y="1115">Budget, Kader und Markt direkt von Kickbase</text>
+  <circle class="dot be" cx="652" cy="1170" r="17"/>
+  <text class="num" x="652" y="1176" text-anchor="middle">3</text>
+  <text class="h3" x="686" y="1168">Das Backend prüft verbindlich</text>
+  <text class="p" x="686" y="1191">Passt etwas nicht, wird nichts gesendet</text>
+  <circle class="dot be" cx="652" cy="1246" r="17"/>
+  <text class="num" x="652" y="1252" text-anchor="middle">4</text>
+  <text class="h3" x="686" y="1244">Das Gebot geht an Kickbase</text>
+  <text class="p" x="686" y="1267">Ohne automatische Wiederholung bei Fehlern</text>
+  <circle class="dot be" cx="652" cy="1322" r="17"/>
+  <text class="num" x="652" y="1328" text-anchor="middle">5</text>
+  <text class="h3" x="686" y="1320">Die Oberfläche lädt neu</text>
+  <text class="p" x="686" y="1343">Markt und Budget zeigen den neuen Stand</text>
+</svg>

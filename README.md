@@ -5,10 +5,10 @@ Desktop-App für Kickbase auf Basis von Tauri, React und TypeScript. Das Rust-Ba
 ## Technischer Überblick
 
 <p align="center">
-  <img src="docs/images/kicktrack-technical-overview.png" alt="KickTrack – technischer Überblick über Architektur, Datenfluss, SQLite-Datenmodell und Hauptfunktionen" width="100%">
+  <img src="docs/images/kicktrack-technical-overview.svg" alt="KickTrack – technischer Überblick: Oberfläche, Rust-Backend, externe Dienste, lokaler Speicher und die Abläufe beim Laden von Daten und beim Bieten" width="100%">
 </p>
 
-Die Grafik zeigt den vereinfachten Datenfluss von der Kickbase API über das Tauri-/Rust-Backend und die lokale SQLite-Persistenz bis zum React-/TypeScript-Frontend. Zusätzlich fasst sie zentrale Tabellen, Feature-Bereiche und den eingesetzten Stack zusammen.
+Die Oberfläche holt ihre Daten über das Rust-Backend. Das Backend fragt Kickbase und FotMob ab und speichert Historie, Bilder und Anmeldung lokal. Unten zeigt die Grafik zwei typische Abläufe: Daten laden und ein Gebot abgeben. Sie ist eine SVG-Datei und lässt sich mit jedem Texteditor anpassen.
 
 ## Aktueller Stand
 
