@@ -1,4 +1,5 @@
 pub mod account;
+pub mod bid_rules;
 pub mod client;
 pub mod dto;
 pub mod error;

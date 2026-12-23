@@ -8,14 +8,15 @@ pub struct SessionStatus {
     pub remembered: bool,
 }
 
-#[derive(Debug, Deserialize)]
+// No `Debug` here: both contain secrets that must not reach a log.
+#[derive(Deserialize)]
 pub struct KickbaseLoginResponse {
     pub tkn: String,
     #[serde(default)]
     pub tknex: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 pub struct KickbaseLoginRequest<'a> {
     pub em: &'a str,
     pub pass: &'a str,

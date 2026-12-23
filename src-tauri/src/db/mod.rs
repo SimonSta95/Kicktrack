@@ -5,7 +5,10 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::kickbase::{error::CommandError, league::LeagueManager, squad::PlayerPosition};
+use crate::{
+    clock::BerlinTime,
+    kickbase::{error::CommandError, league::LeagueManager, squad::PlayerPosition},
+};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -21,7 +24,7 @@ mod predictions;
 mod transfers;
 mod watchlist;
 
-pub use predictions::ChangeHistory;
+pub use predictions::{ChangeHistory, PredictionKind};
 pub use watchlist::{WatchAlert, WatchAlertDraft, WatchState};
 
 #[derive(Debug, Clone)]
@@ -142,7 +145,18 @@ impl KickTrackDatabase {
         let base = dirs::data_dir().ok_or_else(|| {
             CommandError::internal("Der Windows AppData-Ordner konnte nicht ermittelt werden.")
         })?;
-        let app_dir = base.join(APP_DIR_NAME);
+        let mut db = Self::open_in(base.join(APP_DIR_NAME))?;
+        // The database is opened for almost every command. Checking the schema once
+        // per app start is enough because only this process migrates it.
+        if !MIGRATED.load(Ordering::Acquire) {
+            db.back_up_before_migration()?;
+            db.run_migrations()?;
+            MIGRATED.store(true, Ordering::Release);
+        }
+        Ok(db)
+    }
+
+    fn open_in(app_dir: PathBuf) -> Result<Self, CommandError> {
         fs::create_dir_all(&app_dir).map_err(|_| {
             CommandError::internal("Der KickTrack-Datenordner konnte nicht geöffnet werden.")
         })?;
@@ -158,14 +172,7 @@ impl KickTrackDatabase {
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|_| CommandError::internal("SQLite konnte nicht initialisiert werden."))?;
 
-        let mut db = Self { conn, app_dir };
-        // The database is opened for almost every command. Checking the schema once
-        // per app start is enough because only this process migrates it.
-        if !MIGRATED.load(Ordering::Acquire) {
-            db.run_migrations()?;
-            MIGRATED.store(true, Ordering::Release);
-        }
-        Ok(db)
+        Ok(Self { conn, app_dir })
     }
 
     pub fn league_managers(&self, league_id: &str) -> Result<Vec<LeagueManager>, CommandError> {
@@ -205,6 +212,7 @@ impl KickTrackDatabase {
         league_id: &str,
         managers: &[LeagueManager],
     ) -> Result<(), CommandError> {
+        let today = BerlinTime::now().today();
         let tx = self
             .conn
             .transaction()
@@ -229,8 +237,8 @@ impl KickTrackDatabase {
             ).map_err(|_| CommandError::internal("Liga-Manager konnten nicht gespeichert werden."))?;
 
             tx.execute(
-                "INSERT INTO vnext_manager_snapshots\n                   (league_id, manager_id, snapshot_date, team_value, profit, points, average_points, matchday_wins, place, recorded_at)\n                 VALUES (?1, ?2, date('now'), ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'))\n                 ON CONFLICT(league_id, manager_id, snapshot_date) DO UPDATE SET\n                   team_value = COALESCE(excluded.team_value, vnext_manager_snapshots.team_value),\n                   profit = COALESCE(excluded.profit, vnext_manager_snapshots.profit),\n                   points = COALESCE(excluded.points, vnext_manager_snapshots.points),\n                   average_points = COALESCE(excluded.average_points, vnext_manager_snapshots.average_points),\n                   matchday_wins = COALESCE(excluded.matchday_wins, vnext_manager_snapshots.matchday_wins),\n                   place = COALESCE(excluded.place, vnext_manager_snapshots.place),\n                   recorded_at = datetime('now')",
-                params![league_id, manager.id, manager.team_value, manager.profit, manager.points, manager.average_points, manager.matchday_wins, manager.place],
+                "INSERT INTO vnext_manager_snapshots\n                   (league_id, manager_id, snapshot_date, team_value, profit, points, average_points, matchday_wins, place, recorded_at)\n                 VALUES (?1, ?2, ?9, ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'))\n                 ON CONFLICT(league_id, manager_id, snapshot_date) DO UPDATE SET\n                   team_value = COALESCE(excluded.team_value, vnext_manager_snapshots.team_value),\n                   profit = COALESCE(excluded.profit, vnext_manager_snapshots.profit),\n                   points = COALESCE(excluded.points, vnext_manager_snapshots.points),\n                   average_points = COALESCE(excluded.average_points, vnext_manager_snapshots.average_points),\n                   matchday_wins = COALESCE(excluded.matchday_wins, vnext_manager_snapshots.matchday_wins),\n                   place = COALESCE(excluded.place, vnext_manager_snapshots.place),\n                   recorded_at = datetime('now')",
+                params![league_id, manager.id, manager.team_value, manager.profit, manager.points, manager.average_points, manager.matchday_wins, manager.place, today],
             ).map_err(|_| CommandError::internal("Liga-Snapshots konnten nicht gespeichert werden."))?;
         }
 
@@ -378,12 +386,12 @@ impl KickTrackDatabase {
                         END) = 0 THEN 1
                    WHEN MAX(CASE
                           WHEN source = 'kickbase_history' THEN snapshot_date
-                        END) < date('now','localtime','-2 days') THEN 1
+                        END) < ?2 THEN 1
                    ELSE 0
                  END
                  FROM market_values
                  WHERE player_id = ?1 AND snapshot_date IS NOT NULL AND value > 0",
-                [player_id],
+                params![player_id, BerlinTime::now().day(-2)],
                 |row| row.get::<_, i64>(0),
             )
             .map(|value| value != 0)
@@ -477,28 +485,19 @@ impl KickTrackDatabase {
             return Ok(0);
         }
 
-        let local_hour: i64 = self
-            .conn
-            .query_row(
-                "SELECT CAST(strftime('%H','now','localtime') AS INTEGER)",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|_| {
-                CommandError::internal("Die lokale Refresh-Zeit konnte nicht bestimmt werden.")
-            })?;
+        let now = BerlinTime::now();
 
         // A manual refresh during the day is live state, not a completed
         // Kickbase 22:00 market-value refresh. Do not let it overwrite the
         // canonical daily history used by 24H dynamics and the prediction
         // model. Also repair rows written by the older force-refresh code.
-        if local_hour < 22 {
+        if !now.is_refreshed() {
             self.conn
                 .execute(
                     "DELETE FROM market_values
-                 WHERE snapshot_date = date('now','localtime')
+                 WHERE snapshot_date = ?1
                    AND source = 'force_refresh'",
-                    [],
+                    [now.today()],
                 )
                 .map_err(|_| {
                     CommandError::internal(
@@ -508,22 +507,23 @@ impl KickTrackDatabase {
 
             #[cfg(debug_assertions)]
             crate::kt_debug!(
-                "[KickTrack][DEBUG][force-refresh] local_hour={} -> canonical MW history unchanged",
-                local_hour
+                "[KickTrack][DEBUG][force-refresh] {} -> canonical MW history unchanged",
+                now.timestamp()
             );
             return Ok(0);
         }
 
-        self.write_completed_market_values(snapshots)
+        self.write_completed_market_values(snapshots, &now)
     }
 
-    /// Stores today's completed values, one row per player and day. This must not
-    /// rely on a unique (player_id, snapshot_date) index: only databases from the
-    /// legacy app have one. Rows from Kickbase's own history win.
+    /// Stores today's completed values, one row per player and day. Rows from
+    /// Kickbase's own history win.
     fn write_completed_market_values(
         &mut self,
         snapshots: &[(String, i64)],
+        now: &BerlinTime,
     ) -> Result<usize, CommandError> {
+        let (today, recorded_at) = (now.today(), now.timestamp());
         let tx = self.conn.transaction().map_err(|_| {
             CommandError::internal("MW-Snapshots konnten nicht vorbereitet werden.")
         })?;
@@ -537,10 +537,10 @@ impl KickTrackDatabase {
             let changed = tx
                 .execute(
                     "UPDATE market_values
-                     SET value = ?2, recorded_at = datetime('now','localtime'), source = 'force_refresh'
-                     WHERE player_id = ?1 AND snapshot_date = date('now','localtime')
+                     SET value = ?2, recorded_at = ?4, source = 'force_refresh'
+                     WHERE player_id = ?1 AND snapshot_date = ?3
                        AND source IS NOT 'kickbase_history'",
-                    params![player_id, value],
+                    params![player_id, value, today, recorded_at],
                 )
                 .and_then(|updated| {
                     if updated > 0 {
@@ -549,12 +549,12 @@ impl KickTrackDatabase {
                     tx.execute(
                         "INSERT INTO market_values
                            (player_id, value, recorded_at, snapshot_date, source)
-                         SELECT ?1, ?2, datetime('now','localtime'), date('now','localtime'), 'force_refresh'
+                         SELECT ?1, ?2, ?4, ?3, 'force_refresh'
                          WHERE NOT EXISTS (
                            SELECT 1 FROM market_values
-                           WHERE player_id = ?1 AND snapshot_date = date('now','localtime')
+                           WHERE player_id = ?1 AND snapshot_date = ?3
                          )",
-                        params![player_id, value],
+                        params![player_id, value, today, recorded_at],
                     )
                 })
             .map_err(|error| {
@@ -585,18 +585,26 @@ impl KickTrackDatabase {
             return Ok(());
         }
 
+        let now = BerlinTime::now();
         let total_assets = budget.map(|value| value.saturating_add(team_value));
         self.conn
             .execute(
                 "INSERT INTO dashboard_snapshots
                (league_id, snapshot_date, team_value, budget, total_assets, recorded_at)
-             VALUES (?1, date('now','localtime'), ?2, ?3, ?4, datetime('now','localtime'))
+             VALUES (?1, ?5, ?2, ?3, ?4, ?6)
              ON CONFLICT(league_id, snapshot_date) DO UPDATE SET
                team_value = excluded.team_value,
                budget = excluded.budget,
                total_assets = excluded.total_assets,
                recorded_at = excluded.recorded_at",
-                params![league_id, team_value, budget, total_assets],
+                params![
+                    league_id,
+                    team_value,
+                    budget,
+                    total_assets,
+                    now.today(),
+                    now.timestamp()
+                ],
             )
             .map_err(|_| {
                 CommandError::internal("Dashboard-Snapshot konnte nicht gespeichert werden.")
@@ -716,7 +724,7 @@ pub(crate) mod tests {
                 |row| row.get(0),
             )
             .expect("migration version");
-        assert_eq!(version, 8);
+        assert_eq!(version, migrations::LATEST_VERSION);
         assert!(db
             .table_exists("vnext_market_value_predictions")
             .expect("prediction lookup"));
@@ -817,22 +825,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn completed_values_are_written_once_per_day_without_a_legacy_index() {
-        let mut db = memory_database();
-        db.run_migrations().expect("migrations");
+    fn completed_values_are_written_once_per_day() {
+        let mut db = migrated();
+        let now = BerlinTime::now();
         db.conn
             .execute(
                 "INSERT INTO market_values(player_id,value,recorded_at,snapshot_date,source)
-                 VALUES('history',100,date('now','localtime') || ' 22:00:00',date('now','localtime'),'kickbase_history')",
-                [],
+                 VALUES('history',100,?1 || ' 22:00:00',?1,'kickbase_history')",
+                [now.today()],
             )
             .expect("authoritative row");
 
         let written = db
-            .write_completed_market_values(&[("p1".into(), 10), ("history".into(), 999)])
+            .write_completed_market_values(&[("p1".into(), 10), ("history".into(), 999)], &now)
             .expect("first refresh");
         assert_eq!(written, 1);
-        db.write_completed_market_values(&[("p1".into(), 20)])
+        db.write_completed_market_values(&[("p1".into(), 20)], &now)
             .expect("second refresh");
 
         let rows = db
@@ -904,6 +912,7 @@ pub(crate) mod tests {
 
     #[test]
     fn history_refresh_requires_an_authoritative_api_backfill() {
+        let now = BerlinTime::now();
         let mut db = memory_database();
         db.run_migrations().expect("migrations");
         assert!(db
@@ -911,9 +920,10 @@ pub(crate) mod tests {
             .expect("empty history"));
 
         db.conn
-            .execute_batch(
+            .execute(
                 "INSERT INTO market_values(player_id,value,recorded_at,snapshot_date,source)
-                 VALUES('p1',100,datetime('now','localtime'),date('now','localtime'),'test');",
+                 VALUES('p1',100,?1,?1,'test')",
+                [now.today()],
             )
             .expect("first day");
         assert!(db
@@ -921,23 +931,128 @@ pub(crate) mod tests {
             .expect("single local day"));
 
         db.conn
-            .execute_batch(
+            .execute(
                 "INSERT INTO market_values(player_id,value,recorded_at,snapshot_date,source)
-                 VALUES('p1',90,datetime('now','localtime','-1 day'),date('now','localtime','-1 day'),'test');",
+                 VALUES('p1',90,?1,?1,'test')",
+                [now.day(-1)],
             )
             .expect("second day");
         assert!(db
             .market_value_history_needs_refresh("p1")
             .expect("two local days are not a historical backfill"));
 
-        let today: String = db
-            .conn
-            .query_row("SELECT date('now','localtime')", [], |row| row.get(0))
-            .expect("today");
-        db.save_remote_market_value_history("p1", &[(today, 125)])
+        db.save_remote_market_value_history("p1", &[(now.today(), 125)])
             .expect("api backfill");
         assert!(!db
             .market_value_history_needs_refresh("p1")
             .expect("fresh api history"));
+    }
+
+    #[test]
+    fn manager_values_are_stored_for_the_german_day() {
+        let mut db = migrated();
+        let managers = crate::kickbase::league::parse_league_managers(
+            &serde_json::json!([{"i": "1"}]),
+            &serde_json::Value::Null,
+        );
+        db.upsert_league_managers("l", &managers).expect("save");
+        let day: String = db
+            .conn
+            .query_row(
+                "SELECT snapshot_date FROM vnext_manager_snapshots",
+                [],
+                |row| row.get(0),
+            )
+            .expect("day");
+        assert_eq!(day, BerlinTime::now().today());
+    }
+
+    #[test]
+    fn duplicate_days_are_merged_and_then_refused() {
+        let mut db = migrated();
+        // State of a fresh install before the lock existed.
+        db.conn
+            .execute_batch(
+                "DROP INDEX idx_market_values_player_day;
+                 DELETE FROM vnext_schema_migrations WHERE version = 9;
+                 INSERT INTO market_values(player_id,value,recorded_at,snapshot_date,source) VALUES
+                   ('p1',100,'2026-12-20 22:00:00','2026-12-20','kickbase_history'),
+                   ('p1',999,'2026-12-20 23:00:00','2026-12-20','force_refresh'),
+                   ('p2',10,'2026-12-20 22:01:00','2026-12-20','force_refresh'),
+                   ('p2',20,'2026-12-20 22:02:00','2026-12-20','force_refresh'),
+                   ('p3',1,'2026-12-19 22:00:00',NULL,NULL),
+                   ('p3',2,'2026-12-20 22:00:00',NULL,NULL);",
+            )
+            .expect("old state");
+        db.run_migrations().expect("migration");
+
+        assert_eq!(
+            db.market_value_history("p1").expect("history"),
+            [("2026-12-20".to_owned(), 100)]
+        );
+        assert_eq!(
+            db.market_value_history("p2").expect("history"),
+            [("2026-12-20".to_owned(), 20)]
+        );
+        let undated: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM market_values WHERE snapshot_date IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .expect("undated");
+        assert_eq!(undated, 2);
+        assert!(db
+            .conn
+            .execute(
+                "INSERT INTO market_values(player_id,value,recorded_at,snapshot_date)
+                 VALUES('p1',5,'2026-12-20 10:00:00','2026-12-20')",
+                [],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn existing_data_is_backed_up_before_a_migration() {
+        let dir = std::env::temp_dir().join(format!("kicktrack-backup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let backups = || {
+            let mut names: Vec<String> = fs::read_dir(&dir)
+                .expect("folder")
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter(|name| name.contains("backup"))
+                .collect();
+            names.sort();
+            names
+        };
+
+        let mut db = KickTrackDatabase::open_in(dir.clone()).expect("open");
+        db.back_up_before_migration().expect("empty database");
+        assert!(backups().is_empty(), "a fresh install has nothing to save");
+        db.run_migrations().expect("migrations");
+        db.back_up_before_migration().expect("current database");
+        assert!(backups().is_empty(), "nothing to migrate");
+
+        db.save_remote_market_value_history("p1", &[("2026-12-20".into(), 7)])
+            .expect("value");
+        db.conn
+            .execute("DELETE FROM vnext_schema_migrations WHERE version = 9", [])
+            .expect("older version");
+        fs::write(dir.join("kicktrack.backup-v7.db"), "old").expect("older backup");
+        fs::write(dir.join("kicktrack.db.bak"), "mine").expect("foreign file");
+        for _ in 0..2 {
+            db.back_up_before_migration().expect("backup");
+            assert_eq!(backups(), ["kicktrack.backup-v8.db"]);
+        }
+        assert!(dir.join("kicktrack.db.bak").exists());
+
+        let copy = Connection::open(dir.join("kicktrack.backup-v8.db")).expect("copy");
+        let value: i64 = copy
+            .query_row("SELECT value FROM market_values", [], |row| row.get(0))
+            .expect("saved value");
+        assert_eq!(value, 7);
+        drop((copy, db));
+        fs::remove_dir_all(&dir).expect("clean up");
     }
 }

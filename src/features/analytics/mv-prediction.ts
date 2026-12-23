@@ -20,6 +20,8 @@ export type MvPrediction = {
 };
 
 export type MvPredictionQuality = {
+  /** True while too few real forecasts exist and the backtest stands in. */
+  fromBacktest: boolean;
   evaluatedCount: number;
   directionHitRate: number | null;
   mae: number | null;

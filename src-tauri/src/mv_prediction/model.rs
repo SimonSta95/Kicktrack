@@ -13,6 +13,8 @@ const METHOD_SCALED: &str =
     "24h persistence + historical calibration + empirical interval calibration";
 const MIN_RADIUS: i64 = 25_000;
 const DEFAULT_RADIUS: i64 = 75_000;
+/// Fewer comparisons than this say nothing reliable about the forecast.
+pub const MIN_EVALUATED: usize = 100;
 
 pub struct Model {
     by_direction: HashMap<i64, Vec<HistoricalSample>>,
@@ -168,7 +170,11 @@ fn relative_radius(radius: i64, prediction: i64) -> f64 {
 /// Widens the interval when past intervals contained too few outcomes.
 pub fn interval_scale(quality: &PredictionQuality) -> f64 {
     match quality.interval_coverage {
-        Some(coverage) if quality.evaluated_count >= 100 && coverage < 0.78 => {
+        Some(coverage)
+            if !quality.from_backtest
+                && quality.evaluated_count >= MIN_EVALUATED
+                && coverage < 0.78 =>
+        {
             (0.80 / coverage.max(0.50)).clamp(1.0, 1.40)
         }
         _ => 1.0,
@@ -194,6 +200,7 @@ pub fn quality(rows: &[EvaluatedPrediction]) -> PredictionQuality {
     };
 
     PredictionQuality {
+        from_backtest: false,
         evaluated_count: rows.len(),
         direction_hit_rate: hit_rate(rows.iter().map(|row| row.direction_hit)),
         mae: Some(mean(|row| row.absolute_error)),
@@ -402,5 +409,14 @@ mod tests {
         assert_eq!(with(Some(0.40), 50), 1.0);
         assert_eq!(with(Some(0.90), 200), 1.0);
         assert_eq!(with(None, 200), 1.0);
+        assert_eq!(
+            interval_scale(&PredictionQuality {
+                from_backtest: true,
+                interval_coverage: Some(0.40),
+                evaluated_count: 200,
+                ..Default::default()
+            }),
+            1.0
+        );
     }
 }

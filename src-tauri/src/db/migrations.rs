@@ -1,5 +1,9 @@
 use super::*;
 
+/// Highest migration of this version of the app.
+pub(super) const LATEST_VERSION: i64 = 9;
+const BACKUP_PREFIX: &str = "kicktrack.backup-v";
+
 const HISTORY_TABLES: &str = "
 CREATE TABLE IF NOT EXISTS market_values (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,7 +218,95 @@ impl KickTrackDatabase {
         self.migrate(5, Self::import_legacy_transfer_events)?;
         self.migrate(6, |db| db.create_tables(HISTORY_TABLES))?;
         self.migrate(7, |db| db.create_tables(WATCHLIST_TABLES))?;
-        self.migrate(8, |db| db.create_tables(PREDICTION_TABLES))
+        self.migrate(8, |db| db.create_tables(PREDICTION_TABLES))?;
+        self.migrate(9, Self::lock_market_value_days)
+    }
+
+    /// Copies the database before it is changed. Only the newest copy is kept.
+    pub(super) fn back_up_before_migration(&self) -> Result<(), CommandError> {
+        let unreadable =
+            |_| CommandError::internal("Der Stand der Datenbank konnte nicht gelesen werden.");
+        let is_empty: bool = self
+            .conn
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(unreadable)?;
+        if is_empty {
+            return Ok(());
+        }
+        let version: i64 = if self.table_exists("vnext_schema_migrations")? {
+            self.conn
+                .query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM vnext_schema_migrations",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(unreadable)?
+        } else {
+            0
+        };
+        if version >= LATEST_VERSION {
+            return Ok(());
+        }
+        self.write_backup(&format!("{BACKUP_PREFIX}{version}.db"))
+            .map_err(|_| {
+                CommandError::internal(
+                    "Vor der Aktualisierung konnte keine Sicherung der Datenbank angelegt werden. Bitte prüfe, ob genug Speicherplatz frei ist.",
+                )
+            })
+    }
+
+    fn write_backup(&self, name: &str) -> Result<(), Box<dyn std::error::Error>> {
+        // Written under another name first, so an interrupted copy never looks complete.
+        let unfinished = self.app_dir.join(format!("{name}.tmp"));
+        if unfinished.exists() {
+            fs::remove_file(&unfinished)?;
+        }
+        self.conn
+            .execute("VACUUM INTO ?1", [unfinished.to_string_lossy()])?;
+        fs::rename(&unfinished, self.app_dir.join(name))?;
+
+        for entry in fs::read_dir(&self.app_dir)?.flatten() {
+            let file = entry.file_name();
+            let file = file.to_string_lossy();
+            if file.starts_with(BACKUP_PREFIX) && file.ends_with(".db") && file != name {
+                // An old copy that cannot be removed only takes up space.
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets SQLite itself refuse a second market value for the same day. Should a
+    /// database already contain some, the row that was shown so far is kept.
+    fn lock_market_value_days(&mut self) -> Result<(), CommandError> {
+        let mut lock = || -> rusqlite::Result<()> {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "DELETE FROM market_values WHERE id IN (
+                   SELECT id FROM (
+                     SELECT id, ROW_NUMBER() OVER (
+                       PARTITION BY player_id, snapshot_date
+                       ORDER BY source IS 'kickbase_history' DESC,
+                                CASE WHEN length(recorded_at) >= 19 THEN recorded_at ELSE '' END DESC,
+                                id DESC
+                     ) AS row_number
+                     FROM market_values WHERE snapshot_date IS NOT NULL
+                   ) WHERE row_number > 1
+                 );
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_market_values_player_day
+                 ON market_values(player_id, snapshot_date);",
+            )?;
+            tx.commit()
+        };
+        lock().map_err(|_| {
+            CommandError::internal(
+                "Die Marktwerte konnten nicht auf einen Wert pro Tag umgestellt werden.",
+            )
+        })
     }
 
     /// Runs a migration once. Each one has to be repeatable, because the app can

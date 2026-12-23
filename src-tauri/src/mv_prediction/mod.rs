@@ -6,7 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db::KickTrackDatabase,
+    clock::BerlinTime,
+    db::{KickTrackDatabase, PredictionKind},
     kickbase::{error::CommandError, validation::api_id},
 };
 
@@ -41,6 +42,8 @@ pub struct PredictionOutput {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PredictionQuality {
+    /// True while there are too few real forecasts and the backtest stands in.
+    pub from_backtest: bool,
     pub evaluated_count: usize,
     pub direction_hit_rate: Option<f64>,
     pub mae: Option<f64>,
@@ -219,7 +222,7 @@ fn predict(
 ) -> Result<PredictionBatch, CommandError> {
     db.evaluate_pending_predictions(league_id)?;
 
-    let target_date = db.prediction_target_date()?;
+    let target_date = BerlinTime::now().next_refresh_day();
     let interval_scale = model::interval_scale(&quality(db, league_id)?);
     let model = model::Model::new(db.historical_samples()?, interval_scale);
 
@@ -258,7 +261,7 @@ fn rebuild_backtest(
     let evaluated_samples = days.iter().map(|(_, rows)| rows.len()).sum();
     db.replace_backtest(league_id, &days)?;
 
-    let quality = quality(db, league_id)?;
+    let quality = model::quality(&db.evaluated_predictions(league_id, PredictionKind::Backtest)?);
     Ok(HistoricalModelSummary {
         model_version: MODEL_VERSION.to_owned(),
         historical_samples,
@@ -269,6 +272,89 @@ fn rebuild_backtest(
     })
 }
 
+/// How good recent real forecasts were. The backtest calculates its interval
+/// differently and covers far more players, so the two are never mixed.
 fn quality(db: &KickTrackDatabase, league_id: &str) -> Result<PredictionQuality, CommandError> {
-    Ok(model::quality(&db.evaluated_predictions(league_id)?))
+    let live = db.evaluated_predictions(league_id, PredictionKind::Live)?;
+    if live.len() >= model::MIN_EVALUATED {
+        return Ok(model::quality(&live));
+    }
+    let backtest = db.evaluated_predictions(league_id, PredictionKind::Backtest)?;
+    Ok(PredictionQuality {
+        from_backtest: true,
+        ..model::quality(&backtest)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::tests::migrated;
+
+    /// Saves forecasts of +100 for past days on which the value rose by `actual`.
+    fn save_live(db: &mut KickTrackDatabase, day: &str, players: usize, actual: i64) {
+        let ids: Vec<String> = (0..players).map(|id| id.to_string()).collect();
+        let values: Vec<_> = ids
+            .iter()
+            .map(|id| (id.clone(), vec![(day.to_owned(), 1_000 + actual)]))
+            .collect();
+        db.save_remote_market_value_histories(&values)
+            .expect("values");
+        let predictions: Vec<_> = ids
+            .into_iter()
+            .map(|player_id| PredictionOutput {
+                player_id,
+                delta: Some(100),
+                expected_value: Some(1_100),
+                low_delta: Some(90),
+                high_delta: Some(110),
+                confidence: "MITTEL".into(),
+                sample_count: 20,
+                history_days: 5,
+                baseline_delta: Some(100),
+                method: "test".into(),
+            })
+            .collect();
+        db.save_predictions("L", day, &predictions).expect("save");
+        db.evaluate_pending_predictions("L").expect("evaluate");
+    }
+
+    #[test]
+    fn real_forecasts_replace_the_backtest_as_soon_as_there_are_enough() {
+        let mut db = migrated();
+        let backtest = (0..500)
+            .map(|id| BacktestPrediction {
+                player_id: id.to_string(),
+                baseline_value: 1_000,
+                baseline_delta: 100,
+                predicted_delta: 100,
+                low_delta: 0,
+                high_delta: 200,
+                confidence: "HOCH",
+                sample_count: 20,
+                actual_delta: 100,
+            })
+            .collect();
+        db.replace_backtest("L", &[("2026-10-01".into(), backtest)])
+            .expect("backtest");
+
+        save_live(&mut db, "2026-10-02", 99, 500);
+        let before = quality(&db, "L").expect("quality");
+        assert!(before.from_backtest);
+        assert_eq!(before.evaluated_count, 500);
+        assert_eq!(model::interval_scale(&before), 1.0);
+
+        save_live(&mut db, "2026-10-03", 100, 500);
+        let after = quality(&db, "L").expect("quality");
+        assert!(!after.from_backtest);
+        assert_eq!(after.evaluated_count, 199);
+        assert_eq!(after.interval_coverage, Some(0.0));
+        assert_eq!(model::interval_scale(&after), 1.4);
+
+        // Only the newest thousand count, so an old bad phase is forgotten.
+        save_live(&mut db, "2026-10-04", 1_000, 100);
+        let recent = quality(&db, "L").expect("quality");
+        assert_eq!(recent.evaluated_count, 1_000);
+        assert_eq!(recent.interval_coverage, Some(1.0));
+    }
 }

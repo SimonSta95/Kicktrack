@@ -1,5 +1,5 @@
 param(
-  [string]$OutputName = "KickTrack-0.8.34-portable.zip"
+  [string]$OutputName = "KickTrack-0.8.35-portable.zip"
 )
 
 Set-StrictMode -Version Latest

@@ -13,7 +13,7 @@ Use the shared building blocks instead of new copies: `src/lib/format.ts` for nu
 
 Kickbase fonts, the Kickbase logo and club logos are not part of the repository. They live only in the ignored folders listed in `src/assets/branding/README.md`; the app must build and stay usable without them.
 
-Keep UI, application commands, Kickbase transport/parsing, and persistence responsibilities separate. Tauri commands are the trusted boundary: validate input and enforce write preconditions there even when the UI performs the same checks.
+Keep UI, application commands, Kickbase transport/parsing, and persistence responsibilities separate. Bid rules exist in TypeScript and Rust; change both together and extend `test/bid-cases.json`, which tests both. Tauri commands are the trusted boundary: validate input and enforce write preconditions there even when the UI performs the same checks.
 
 ## Required checks
 
@@ -42,8 +42,8 @@ The repository contains older Rust formatting that is not yet globally normalize
 - Never retry a state-changing Kickbase request automatically. A renewed token may be obtained before a write, but the write itself must execute at most once.
 - Never reuse a token that Kickbase has refused. Login and logout must hold the session lock (`AppState::lock_session_changes`) so a running renewal cannot restore removed credentials.
 - Use bounded concurrency and batch commands for per-player network data; avoid request-per-table-row behavior.
-- Keep all local calendar-day calculations explicit. KickTrack's product timezone is `Europe/Berlin`; SQLite timestamps and date-only values must not be compared through implicit browser timezone parsing.
-- SQLite migrations are append-only and idempotent. Every table required by a fresh install must be created by migrations. Never delete or rewrite a user's AppData database during development or tests.
+- Keep all local calendar-day calculations explicit. KickTrack's product timezone is `Europe/Berlin`; SQLite timestamps and date-only values must not be compared through implicit browser timezone parsing. In Rust use `src-tauri/src/clock.rs`, never SQLite's `localtime` or `date('now')`, for calendar days.
+- SQLite migrations are append-only and idempotent. Every table required by a fresh install must be created by migrations. Raise `LATEST_VERSION` with each new one; it triggers the backup before existing data is changed. Never delete or rewrite a user's AppData database during development or tests.
 - For one value per player/day, update the authoritative daily row instead of deleting history. Kickbase history wins over local snapshots for the same day.
 - Do not hold a `rusqlite` connection across an `.await`.
 - Preserve the 18-player squad and 33% credit rules as named fallbacks; live Kickbase values take precedence when available.

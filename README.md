@@ -4,7 +4,7 @@
 
 **Desktop-App für Kickbase-Manager: Marktwerte, Transfers, Aufstellung und Analysen an einem Ort.**
 
-[![CI](https://github.com/SimonSta95/Kicktrack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SimonSta95/Kicktrack/actions/workflows/ci.yml) ![Version](https://img.shields.io/badge/Version-0.8.34-ff4600) ![Plattform](https://img.shields.io/badge/Plattform-Windows-2b2f36) ![Tauri](https://img.shields.io/badge/Tauri-2-2b2f36) ![React](https://img.shields.io/badge/React-19-2b2f36) ![Rust](https://img.shields.io/badge/Backend-Rust-2b2f36)
+[![CI](https://github.com/SimonSta95/Kicktrack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SimonSta95/Kicktrack/actions/workflows/ci.yml) ![Version](https://img.shields.io/badge/Version-0.8.35-ff4600) ![Plattform](https://img.shields.io/badge/Plattform-Windows-2b2f36) ![Tauri](https://img.shields.io/badge/Tauri-2-2b2f36) ![React](https://img.shields.io/badge/React-19-2b2f36) ![Rust](https://img.shields.io/badge/Backend-Rust-2b2f36)
 
 [Funktionen](#funktionen) · [Einblicke](#einblicke) · [Portable Version](#portable-windows-version) · [Technik](#technischer-überblick) · [Entwicklung](#entwicklung) · [Changelog](CHANGELOG.md)
 
@@ -133,7 +133,7 @@ Eine eigenständige EXE mit eingebetteter Oberfläche baut und zippt dieses Skri
 powershell -ExecutionPolicy Bypass -File .\build-portable.ps1
 ```
 
-Das Ergebnis liegt als `KickTrack-0.8.34-portable.zip` im Projektverzeichnis: entpacken und `kicktrack.exe` starten, eine Installation ist nicht nötig.
+Das Ergebnis liegt als `KickTrack-0.8.35-portable.zip` im Projektverzeichnis: entpacken und `kicktrack.exe` starten, eine Installation ist nicht nötig.
 
 Ein direktes `cargo build --release` reicht nicht aus. Dabei kann Tauri ohne sein `custom-protocol` gebaut werden, und die App ruft dann fälschlich `localhost` auf.
 
@@ -148,9 +148,11 @@ Ein direktes `cargo build --release` reicht nicht aus. Dabei kann Tauri ohne sei
 - `src-tauri/src/portraits/*`: Spielerbilder und FotMob-Suche.
 - `src-tauri/src/db/*`: SQLite-Schema, Migrationen und Persistenz.
 
-Beim Start werden versionierte, idempotente Migrationen ausgeführt. Sie legen auch auf einer vollständig neuen Installation alle Tabellen für Marktwert-Historie, Dashboard-Snapshots, Merkliste und Prognosen an; bestehende AppData-Daten werden nicht zurückgesetzt.
+Beim Start werden versionierte, idempotente Migrationen ausgeführt. Sie legen auch auf einer vollständig neuen Installation alle Tabellen für Marktwert-Historie, Dashboard-Snapshots, Merkliste und Prognosen an; bestehende AppData-Daten werden nicht zurückgesetzt. Bevor eine Migration eine vorhandene Datenbank ändert, legt KickTrack daneben eine Kopie `kicktrack.backup-v<Stand>.db` an und behält nur die neueste.
 
-Kickbase-spezifische Defaultregeln wie Kaderlimit und Kreditquote sind pro Runtime zentral definiert. API-Werte haben Vorrang; Defaults greifen nur, wenn Kickbase keinen Wert liefert.
+Kalendertage und das Marktwert-Update um 22 Uhr berechnet das Backend in `src-tauri/src/clock.rs` immer für `Europe/Berlin`.
+
+Kickbase-spezifische Defaultregeln wie Kaderlimit und Kreditquote sind pro Runtime zentral definiert. API-Werte haben Vorrang; Defaults greifen nur, wenn Kickbase keinen Wert liefert. Die Gebotsregeln in `bid-eligibility.ts` und `bid_rules.rs` prüft jeweils derselbe Satz Beispiele in `test/bid-cases.json`.
 
 Die verwendeten Kickbase-Endpunkte sind in [docs/kickbase-api.md](docs/kickbase-api.md) beschrieben.
 

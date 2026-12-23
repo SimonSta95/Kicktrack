@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -101,3 +102,21 @@ test("asks for confirmation only far above market value and asking price", () =>
   assert.equal(conspicuousBidExcess(15_000_000, 10_000_000, 15_000_000), null);
   assert.equal(conspicuousBidExcess(15_000_000, null, null), null);
 });
+
+// The same cases check the binding calculation in src-tauri/src/kickbase/bid_rules.rs.
+const { cases } = JSON.parse(readFileSync(new URL("./bid-cases.json", import.meta.url), "utf8"));
+for (const example of cases) {
+  test(`shared bid case: ${example.name}`, () => {
+    const result = evaluateBidEligibility({
+      bid: example.price,
+      marketValue: example.marketValue,
+      squadValue: example.squadValue,
+      balanceAfterActiveBids: resolveBalanceAfterActiveBids(example.budget, example.budgetAfterActiveBids, example.visibleActiveBids),
+      existingBid: example.existingBid,
+      squadSize: example.squadSize,
+      squadLimit: example.squadLimit,
+    });
+    assert.equal(result.maximumBid, example.maximumBid);
+    assert.equal(result.reasons[0] ?? null, example.rejectedFor);
+  });
+}

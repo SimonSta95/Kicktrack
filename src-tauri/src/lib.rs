@@ -1,3 +1,4 @@
+mod clock;
 mod commands;
 mod db;
 mod kickbase;
@@ -6,6 +7,7 @@ mod logging;
 mod mv_prediction;
 mod portraits;
 mod refresh;
+mod startup;
 mod state;
 mod trading;
 mod watchlist;
@@ -14,8 +16,12 @@ use state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    db::KickTrackDatabase::open_default().expect("failed to initialize KickTrack database");
-    let app_state = AppState::new().expect("failed to initialize KickTrack application state");
+    if let Err(error) = db::KickTrackDatabase::open_default() {
+        startup::abort(&error.message);
+    }
+    let app_state = AppState::new().unwrap_or_else(|_| {
+        startup::abort("Die Verbindung zu Kickbase konnte nicht vorbereitet werden.")
+    });
 
     tauri::Builder::default()
         .manage(app_state)

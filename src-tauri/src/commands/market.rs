@@ -8,6 +8,7 @@ use crate::{
     db::{KickTrackDatabase, PlayerReference},
     kickbase::{
         account::parse_league_context,
+        bid_rules::{Bid, DEFAULT_SQUAD_LIMIT},
         error::CommandError,
         market::{
             parse_market, parse_visible_offers, transfer_offer_count, MarketOffer, MarketResponse,
@@ -25,9 +26,6 @@ use crate::{
 pub struct MarketActionResult {
     pub ok: bool,
 }
-
-const DEFAULT_SQUAD_LIMIT: i64 = 18;
-const KICKBASE_CREDIT_RATIO: f64 = 0.33;
 
 #[tauri::command]
 pub async fn league_market(
@@ -273,80 +271,37 @@ async fn validate_bid_preflight(
             CommandError::http(409, "Der Spieler ist nicht mehr auf dem Transfermarkt.")
         })?;
 
-    if let Some(market_value) = entry.market_value {
-        if price < market_value {
-            return Err(CommandError::http(
-                400,
-                format!(
-                    "Das Gebot muss mindestens dem aktuellen Marktwert von {} € entsprechen.",
-                    market_value
-                ),
-            ));
-        }
-    }
-
-    let squad_size = account.squad_size.unwrap_or(squad.players.len() as i64);
-    let squad_limit = account.squad_limit.unwrap_or(DEFAULT_SQUAD_LIMIT);
-    if squad_size >= squad_limit {
-        return Err(CommandError::http(
-            409,
-            format!("Dein Kader ist voll ({squad_size}/{squad_limit})."),
-        ));
-    }
-
-    let visible_active_bid_total: i64 = market
-        .entries
-        .iter()
-        .filter_map(|market_entry| market_entry.own_offer)
-        .map(|value| value.max(0))
-        .sum();
-    let balance_after_bids = account.budget_after_active_bids
-        .or_else(|| account.budget.map(|budget| budget.saturating_sub(visible_active_bid_total)))
-        .ok_or_else(|| {
-            CommandError::invalid_response("Die aktuelle Gebotsgrenze konnte weder aus Kickbase noch aus Budget und aktiven Geboten ermittelt werden.")
-        })?;
-    let existing_bid = entry.own_offer.unwrap_or(0).max(0);
-    let squad_value: i64 = squad
-        .players
-        .iter()
-        .filter_map(|player| player.market_value)
-        .map(|value| value.max(0))
-        .sum();
-
-    let effective_balance = balance_after_bids.saturating_add(existing_bid);
-    let adjusted_squad_value = (squad_value.saturating_add(effective_balance.min(0))).max(0);
-    let minimum_balance = -((adjusted_squad_value as f64 * KICKBASE_CREDIT_RATIO).floor() as i64);
-    let maximum_bid = effective_balance.saturating_sub(minimum_balance).max(0);
+    let bid = Bid {
+        price,
+        market_value: entry.market_value,
+        squad_value: squad
+            .players
+            .iter()
+            .filter_map(|player| player.market_value)
+            .map(|value| value.max(0))
+            .sum(),
+        squad_size: account.squad_size.unwrap_or(squad.players.len() as i64),
+        squad_limit: account.squad_limit.unwrap_or(DEFAULT_SQUAD_LIMIT),
+        budget: account.budget,
+        budget_after_active_bids: account.budget_after_active_bids,
+        visible_active_bids: market
+            .entries
+            .iter()
+            .filter_map(|market_entry| market_entry.own_offer)
+            .map(|value| value.max(0))
+            .sum(),
+        existing_bid: entry.own_offer.unwrap_or(0),
+    };
 
     #[cfg(debug_assertions)]
     crate::kt_debug!(
-        "[KickTrack][DEBUG][bid-preflight] player={} bid={} mv={:?} squad={}/{} squad_value={} after_bids={} source={} visible_active_bids={} existing={} min_balance={} max_bid={}",
+        "[KickTrack][DEBUG][bid-preflight] player={} max_bid={:?} {:?}",
         player_id,
-        price,
-        entry.market_value,
-        squad_size,
-        squad_limit,
-        squad_value,
-        balance_after_bids,
-        if account.budget_after_active_bids.is_some() { "api" } else { "market-fallback" },
-        visible_active_bid_total,
-        existing_bid,
-        minimum_balance,
-        maximum_bid,
+        bid.maximum(),
+        bid,
     );
 
-    if price > maximum_bid {
-        return Err(CommandError::http(
-            409,
-            format!(
-                "Das Gebot überschreitet deine aktuelle {:.0}%-Gebotsgrenze. Maximal möglich: {} €.",
-                KICKBASE_CREDIT_RATIO * 100.0,
-                maximum_bid
-            ),
-        ));
-    }
-
-    Ok(())
+    Ok(bid.check()?)
 }
 
 #[tauri::command]

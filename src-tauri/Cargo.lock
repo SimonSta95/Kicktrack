@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "kicktrack"
-version = "0.8.34"
+version = "0.8.35"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -1603,6 +1603,7 @@ dependencies = [
  "tauri-build",
  "time",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

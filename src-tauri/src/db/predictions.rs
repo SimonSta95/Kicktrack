@@ -6,6 +6,17 @@ use crate::mv_prediction::{
     PredictionOutput, PredictionReport, PredictionResult, MODEL_NAME, MODEL_VERSION,
 };
 
+/// Older forecasts say little about the current season phase.
+const RECENT_LIVE_PREDICTIONS: i64 = 1_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PredictionKind {
+    /// Made before the refresh and compared with it afterwards.
+    Live,
+    /// Calculated afterwards from the stored history.
+    Backtest,
+}
+
 /// Stored market value steps of one player, newest first.
 #[derive(Debug, Clone, Default)]
 pub struct ChangeHistory {
@@ -86,22 +97,6 @@ impl KickTrackDatabase {
             days: days.max(0) as usize,
             recent_changes,
         })
-    }
-
-    /// Day of the next 22:00 refresh.
-    pub fn prediction_target_date(&self) -> Result<String, CommandError> {
-        self.conn
-            .query_row(
-                "SELECT CASE WHEN CAST(strftime('%H','now','localtime') AS INTEGER) < 22
-                        THEN date('now','localtime') ELSE date('now','localtime','+1 day') END",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|_| {
-                CommandError::internal(
-                    "Der Zeitpunkt des nächsten Marktwert-Updates konnte nicht bestimmt werden.",
-                )
-            })
     }
 
     pub fn save_predictions(
@@ -191,20 +186,21 @@ impl KickTrackDatabase {
                                ORDER BY recorded_at DESC, id DESC LIMIT 1) AS reached_value
                        FROM vnext_market_value_predictions p
                        WHERE p.league_id=?1 AND p.evaluated_at IS NULL
-                         AND p.target_date<=CASE
-                           WHEN CAST(strftime('%H','now','localtime') AS INTEGER) >= 22
-                           THEN date('now','localtime') ELSE date('now','localtime','-1 day') END
+                         AND p.target_date<=?2
                      ) WHERE reached_value>0",
                 )?
-                .query_map([league_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                    ))
-                })?
+                .query_map(
+                    params![league_id, BerlinTime::now().last_refresh_day()],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, i64>(3)?,
+                            row.get::<_, i64>(4)?,
+                        ))
+                    },
+                )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut update = tx.prepare(
                 "UPDATE vnext_market_value_predictions
@@ -364,15 +360,25 @@ impl KickTrackDatabase {
         Ok(PredictionReport { days, latest })
     }
 
+    /// Compared predictions of one kind, newest first.
     pub fn evaluated_predictions(
         &self,
         league_id: &str,
+        kind: PredictionKind,
     ) -> Result<Vec<EvaluatedPrediction>, CommandError> {
-        self.read_evaluated(league_id)
+        self.read_evaluated(league_id, kind)
             .map_err(|_| CommandError::internal("Die Modellgüte konnte nicht gelesen werden."))
     }
 
-    fn read_evaluated(&self, league_id: &str) -> rusqlite::Result<Vec<EvaluatedPrediction>> {
+    fn read_evaluated(
+        &self,
+        league_id: &str,
+        kind: PredictionKind,
+    ) -> rusqlite::Result<Vec<EvaluatedPrediction>> {
+        let (backtest, limit) = match kind {
+            PredictionKind::Live => (false, RECENT_LIVE_PREDICTIONS),
+            PredictionKind::Backtest => (true, -1),
+        };
         self.conn
             .prepare(
                 "SELECT actual_delta,absolute_error,signed_error,direction_hit,confidence,low_delta,high_delta
@@ -380,9 +386,10 @@ impl KickTrackDatabase {
                  JOIN vnext_prediction_runs r ON r.id=p.run_id
                  WHERE p.league_id=?1 AND p.evaluated_at IS NOT NULL
                    AND r.model_name=?2 AND r.model_version=?3
-                 ORDER BY p.target_date DESC",
+                   AND (p.run_id LIKE 'backfill:%')=?4
+                 ORDER BY p.target_date DESC LIMIT ?5",
             )?
-            .query_map(params![league_id, MODEL_NAME, MODEL_VERSION], |row| {
+            .query_map(params![league_id, MODEL_NAME, MODEL_VERSION, backtest, limit], |row| {
                 Ok(EvaluatedPrediction {
                     actual_delta: row.get(0)?,
                     absolute_error: row.get(1)?,
@@ -427,11 +434,17 @@ mod tests {
             .expect("save");
         db.evaluate_pending_predictions("L").expect("evaluate");
 
-        let rows = db.evaluated_predictions("L").expect("read");
+        let rows = db
+            .evaluated_predictions("L", PredictionKind::Live)
+            .expect("read");
         assert_eq!(rows.len(), 1, "p2 has no value for that day yet");
         assert_eq!(rows[0].actual_delta, 80_000);
         assert_eq!(rows[0].signed_error, 20_000);
         assert!(rows[0].direction_hit);
+        assert!(db
+            .evaluated_predictions("L", PredictionKind::Backtest)
+            .expect("read")
+            .is_empty());
     }
 
     #[test]

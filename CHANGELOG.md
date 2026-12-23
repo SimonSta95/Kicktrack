@@ -2,6 +2,16 @@
 
 Alle wichtigen Änderungen an KickTrack, die neueste Version zuerst.
 
+## 0.8.35
+
+- Prognose misst Trefferquote und Erfahrungsbereich an den letzten 1.000 echten Prognosen statt vermischt mit dem Rückblick-Test.
+- Tageswerte der Liga-Manager landen auch kurz nach Mitternacht beim richtigen Tag; alle Tage und das 22-Uhr-Update richten sich fest nach deutscher Zeit statt nach der Zeitzone des PCs.
+- Die Datenbank lässt pro Spieler und Tag nur noch einen Marktwert zu und wird vor jedem Umbau gesichert (`kicktrack.backup-v….db`, nur die neueste Sicherung bleibt).
+- Lässt sich die Datenbank beim Start nicht öffnen, erklärt KickTrack den Grund, statt sich wortlos zu beenden.
+- Verbindliche Gebotsprüfung im Backend hat eigene Tests mit denselben Beispielen wie die Oberfläche.
+- Zugangsdaten und Tokens können nicht mehr versehentlich in Debug-Ausgaben landen.
+- App- und Portable-Version auf 0.8.35 angehoben.
+
 ## 0.8.34
 
 - Merkliste mit Hinweisen und Gegnerstärke-Heatmap ergänzt.

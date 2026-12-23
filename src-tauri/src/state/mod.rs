@@ -19,7 +19,8 @@ const EXPIRY_SAFETY_MARGIN_SECONDS: u64 = 5 * 60;
 const REJECTED_RENEWAL_COOLDOWN: Duration = Duration::from_secs(5 * 60);
 const FALLBACK_REFRESH_SECONDS: u64 = 6 * 24 * 60 * 60;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+// Session types have no `Debug`, so tokens and passwords cannot reach a log.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct KickbaseSession {
     pub token: String,
     pub token_expires_at: Option<serde_json::Value>,
@@ -29,13 +30,13 @@ pub struct KickbaseSession {
     pub refresh_after_epoch: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredCredentials {
     pub email: String,
     pub password: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PersistedAuth {
     pub session: KickbaseSession,
     #[serde(default)]
